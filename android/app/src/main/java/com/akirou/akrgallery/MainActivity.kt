@@ -56,8 +56,12 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         Coil.setImageLoader(
             ImageLoader.Builder(this)
-                .components { add(VideoFrameDecoder.Factory()) }
-                .crossfade(true)
+                .components {
+                    add(VideoFrameDecoder.Factory())
+                    add(ThumbKeyer())
+                    add(ThumbFetcher.Factory(applicationContext))
+                }
+                .crossfade(false)
                 .build()
         )
         enableEdgeToEdge()
