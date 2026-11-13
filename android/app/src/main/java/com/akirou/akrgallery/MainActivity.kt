@@ -13,13 +13,14 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.graphics.graphicsLayer
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -132,7 +133,6 @@ fun GalleryRoot(vm: GalleryVm = viewModel()) {
     }
     LaunchedEffect(Unit) { if (!hasAccess) permLauncher.launch(perms) }
 
-    BackHandler(enabled = vm.viewer != null) { vm.viewer = null }
     BackHandler(enabled = vm.viewer == null && vm.selected.isNotEmpty()) { vm.selected = emptySet() }
     BackHandler(
         enabled = vm.viewer == null && vm.selected.isEmpty() && vm.tab == Tab.ALBUMS && vm.album != null
@@ -153,6 +153,47 @@ fun GalleryRoot(vm: GalleryVm = viewModel()) {
 
     val list = remember(vm.items, vm.tab, vm.album, vm.query) { vm.visible() }
 
+    // Grow-from-tile open / shrink-back-to-tile close.
+    val gridState = rememberLazyGridState()
+    val scope = rememberCoroutineScope()
+    val progress = remember { Animatable(0f) }
+    var hero by remember { mutableStateOf<Hero?>(null) }
+    var closing by remember { mutableStateOf(false) }
+
+    val openItem: (Int) -> Unit = open@{ i ->
+        if (vm.viewer != null) return@open
+        val m = list.getOrNull(i) ?: return@open
+        val from = tileBounds(gridState, list, i)
+        scope.launch {
+            vm.viewer = i
+            hero = Hero(m, from)
+            progress.snapTo(0f)
+            progress.animateTo(1f, tween(340, easing = FastOutSlowInEasing))
+            hero = null
+        }
+    }
+    val closeViewer: () -> Unit = close@{
+        if (closing) return@close
+        val i = vm.viewer ?: return@close
+        val m = list.getOrNull(i)
+        if (m == null) {
+            vm.viewer = null
+            return@close
+        }
+        closing = true
+        scope.launch {
+            revealTile(gridState, list, i)
+            withFrameNanos { }
+            hero = Hero(m, tileBounds(gridState, list, i))
+            progress.snapTo(1f)
+            progress.animateTo(0f, tween(300, easing = FastOutSlowInEasing))
+            hero = null
+            vm.viewer = null
+            closing = false
+        }
+    }
+    BackHandler(enabled = vm.viewer != null) { closeViewer() }
+
     Box(Modifier.fillMaxSize()) {
         if (!hasAccess) {
             PermissionScreen(
@@ -161,27 +202,22 @@ fun GalleryRoot(vm: GalleryVm = viewModel()) {
                 onSettings = { openAppSettings(ctx) },
             )
         } else {
-            Shell(vm = vm, list = list, onDelete = requestDelete)
+            Shell(vm = vm, list = list, gridState = gridState, onOpen = openItem, onDelete = requestDelete)
             val vi = vm.viewer
-            // Remember the last index so the viewer keeps its content while it animates out.
-            val last = remember { intArrayOf(0) }
-            if (vi != null) last[0] = vi
-            AnimatedVisibility(
-                visible = vi != null && list.isNotEmpty(),
-                enter = fadeIn(tween(240, easing = FastOutSlowInEasing)) +
-                    scaleIn(initialScale = 0.88f, animationSpec = tween(300, easing = FastOutSlowInEasing)),
-                exit = fadeOut(tween(180, easing = FastOutSlowInEasing)) +
-                    scaleOut(targetScale = 0.94f, animationSpec = tween(220, easing = FastOutSlowInEasing)),
-            ) {
-                Viewer(
-                    list = list,
-                    start = last[0],
-                    onClose = { vm.viewer = null },
-                    onPage = { vm.viewer = it },
-                    onShare = { shareMedia(ctx, listOf(it)) },
-                    onDelete = { requestDelete(listOf(it)) },
-                )
+            if (vi != null && list.isNotEmpty()) {
+                // Hidden while the hero image is flying; the real pager takes over when it lands.
+                Box(Modifier.fillMaxSize().graphicsLayer { alpha = if (hero != null) 0f else 1f }) {
+                    Viewer(
+                        list = list,
+                        start = vi,
+                        onClose = closeViewer,
+                        onPage = { vm.viewer = it },
+                        onShare = { shareMedia(ctx, listOf(it)) },
+                        onDelete = { requestDelete(listOf(it)) },
+                    )
+                }
             }
+            hero?.let { HeroOverlay(it, progress) }
         }
     }
 }
