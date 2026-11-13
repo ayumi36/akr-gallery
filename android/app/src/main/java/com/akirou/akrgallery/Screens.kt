@@ -418,9 +418,10 @@ private sealed interface Cell {
 
 private fun cellsOf(list: List<Media>): List<Cell> {
     val out = ArrayList<Cell>(list.size + 32)
+    val days = DayLabeler()
     var last = ""
     list.forEachIndexed { i, m ->
-        val label = dayLabel(m.dateMs)
+        val label = days.label(m.dateMs)
         if (label != last) {
             out.add(Cell.Header(label))
             last = label
@@ -439,7 +440,9 @@ fun MediaGrid(
     onOpen: (Int) -> Unit,
     onToggle: (Long) -> Unit,
 ) {
+    val ctx = LocalContext.current
     val cells = remember(list) { cellsOf(list) }
+    val px = remember { thumbPx(ctx) }
     val selecting = selected.isNotEmpty()
     LazyVerticalGrid(
         columns = GridCells.Fixed(4),
@@ -470,6 +473,7 @@ fun MediaGrid(
                 )
                 is Cell.Item -> Thumb(
                     m = c.m,
+                    px = px,
                     selected = c.m.id in selected,
                     selecting = selecting,
                     onClick = { if (selecting) onToggle(c.m.id) else onOpen(c.index) },
@@ -484,6 +488,7 @@ fun MediaGrid(
 @Composable
 private fun Thumb(
     m: Media,
+    px: Int,
     selected: Boolean,
     selecting: Boolean,
     onClick: () -> Unit,
@@ -497,7 +502,7 @@ private fun Thumb(
             .combinedClickable(onClick = onClick, onLongClick = onLong)
     ) {
         AsyncImage(
-            model = remember(m.id) { ThumbKey(m.uri, 320) },
+            model = remember(m.id, px) { ThumbKey(m.uri, px) },
             contentDescription = null,
             contentScale = ContentScale.Crop,
             modifier = Modifier
