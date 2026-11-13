@@ -13,6 +13,13 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -156,10 +163,19 @@ fun GalleryRoot(vm: GalleryVm = viewModel()) {
         } else {
             Shell(vm = vm, list = list, onDelete = requestDelete)
             val vi = vm.viewer
-            if (vi != null && list.isNotEmpty()) {
+            // Remember the last index so the viewer keeps its content while it animates out.
+            val last = remember { intArrayOf(0) }
+            if (vi != null) last[0] = vi
+            AnimatedVisibility(
+                visible = vi != null && list.isNotEmpty(),
+                enter = fadeIn(tween(240, easing = FastOutSlowInEasing)) +
+                    scaleIn(initialScale = 0.88f, animationSpec = tween(300, easing = FastOutSlowInEasing)),
+                exit = fadeOut(tween(180, easing = FastOutSlowInEasing)) +
+                    scaleOut(targetScale = 0.94f, animationSpec = tween(220, easing = FastOutSlowInEasing)),
+            ) {
                 Viewer(
                     list = list,
-                    start = vi,
+                    start = last[0],
                     onClose = { vm.viewer = null },
                     onPage = { vm.viewer = it },
                     onShare = { shareMedia(ctx, listOf(it)) },
