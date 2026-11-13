@@ -1,6 +1,7 @@
 package com.akirou.akrgallery
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
@@ -8,6 +9,8 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -68,6 +71,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -75,6 +80,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.focus.FocusManager
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
@@ -83,6 +90,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -91,6 +99,7 @@ import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import kotlinx.coroutines.launch
 
 private val HEADER_H = 68.dp
 private val NAV_H = 60.dp
@@ -119,6 +128,16 @@ fun Shell(
 ) {
     val ctx = LocalContext.current
     val focus = LocalFocusManager.current
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val swipeStart = with(density) { 72.dp.toPx() }
+    val swipeEnter = with(density) { 56.dp.toPx() }
+    var dragX by remember { mutableFloatStateOf(0f) }
+    val switchTab: (Tab) -> Unit = { t ->
+        vm.tab = t
+        vm.album = null
+        vm.selected = emptySet()
+    }
     val albums = remember(vm.items) { albumsOf(vm.items) }
     val layout = remember(vm.items, albums) { albumsLayout(vm.items, albums) }
     val q = vm.query.trim()
@@ -157,7 +176,35 @@ fun Shell(
     }
 
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-        Box(Modifier.fillMaxSize()) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .pointerInput(selecting, vm.tab) {
+                    if (selecting) return@pointerInput
+                    var total = 0f
+                    detectHorizontalDragGestures(
+                        onDragStart = { total = 0f },
+                        onDragCancel = { scope.launch { animate(dragX, 0f) { v, _ -> dragX = v } } },
+                        onDragEnd = {
+                            val dir = if (total <= -swipeStart) 1 else if (total >= swipeStart) -1 else 0
+                            val target = Tab.entries.getOrNull(vm.tab.ordinal + dir)
+                            scope.launch {
+                                if (dir != 0 && target != null) {
+                                    switchTab(target)
+                                    dragX = dir * swipeEnter
+                                }
+                                animate(dragX, 0f, animationSpec = spring(stiffness = 500f)) { v, _ -> dragX = v }
+                            }
+                        },
+                        onHorizontalDrag = { change, dx ->
+                            change.consume()
+                            total += dx
+                            dragX = total * 0.3f
+                        },
+                    )
+                }
+                .graphicsLayer { translationX = dragX },
+        ) {
             when {
                 !vm.loaded -> CircularProgressIndicator(Modifier.align(Alignment.Center))
                 vm.items.isEmpty() -> EmptyState("No photos or videos yet")
@@ -219,11 +266,7 @@ fun Shell(
 
         FloatingNav(
             tab = vm.tab,
-            onTab = { t ->
-                vm.tab = t
-                vm.album = null
-                vm.selected = emptySet()
-            },
+            onTab = switchTab,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
@@ -420,7 +463,7 @@ private fun NavItem(icon: ImageVector, label: String, selected: Boolean, modifie
         modifier
             .fillMaxHeight()
             .clip(RoundedCornerShape(24.dp))
-            .clickable(onClick = onClick),
+            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClick),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -655,7 +698,7 @@ private fun SectionTitle(text: String) {
 private fun AlbumTile(a: Album, onOpen: (Long) -> Unit) {
     val cs = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(22.dp)
-    Column(Modifier.clip(shape).clickable { onOpen(a.id) }) {
+    Column(Modifier.clip(RoundedCornerShape(10.dp)).clickable { onOpen(a.id) }) {
         AsyncImage(
             model = remember(a.cover.id) { ThumbKey(a.cover.uri, 512) },
             contentDescription = null,
@@ -669,7 +712,7 @@ private fun AlbumTile(a: Album, onOpen: (Long) -> Unit) {
         )
         Text(
             a.name,
-            Modifier.padding(start = 2.dp, top = 8.dp),
+            Modifier.padding(start = 6.dp, top = 8.dp),
             style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.Medium,
             maxLines = 1,
@@ -678,7 +721,7 @@ private fun AlbumTile(a: Album, onOpen: (Long) -> Unit) {
         )
         Text(
             "${a.count}",
-            Modifier.padding(start = 2.dp),
+            Modifier.padding(start = 6.dp, bottom = 2.dp),
             style = MaterialTheme.typography.bodySmall,
             color = cs.onSurfaceVariant,
         )
@@ -690,8 +733,8 @@ private fun AlbumTile(a: Album, onOpen: (Long) -> Unit) {
 private fun OthersTile(others: List<Album>, onOpen: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(22.dp)
-    val extra = others.drop(3).sumOf { it.count }
-    Column(Modifier.clip(shape).clickable(onClick = onOpen)) {
+    val extra = others.size - 3
+    Column(Modifier.clip(RoundedCornerShape(10.dp)).clickable(onClick = onOpen)) {
         Column(
             Modifier
                 .fillMaxWidth()
@@ -730,14 +773,14 @@ private fun OthersTile(others: List<Album>, onOpen: () -> Unit) {
         }
         Text(
             "Others",
-            Modifier.padding(start = 2.dp, top = 8.dp),
+            Modifier.padding(start = 6.dp, top = 8.dp),
             style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.Medium,
             color = cs.onBackground,
         )
         Text(
             others.joinToString(", ") { it.name },
-            Modifier.padding(start = 2.dp),
+            Modifier.padding(start = 6.dp, bottom = 2.dp),
             style = MaterialTheme.typography.bodySmall,
             color = cs.onSurfaceVariant,
             maxLines = 1,
