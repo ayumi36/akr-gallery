@@ -1,6 +1,9 @@
 package com.akirou.akrgallery
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
@@ -38,10 +41,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -62,12 +67,15 @@ import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import kotlin.math.abs
+import kotlinx.coroutines.launch
 
 @Composable
 fun Viewer(
     list: List<Media>,
     start: Int,
     onClose: () -> Unit,
+    onPage: (Int) -> Unit,
     onShare: (Media) -> Unit,
     onDelete: (Media) -> Unit,
 ) {
@@ -76,10 +84,23 @@ fun Viewer(
     var chrome by remember { mutableStateOf(true) }
     var info by remember { mutableStateOf(false) }
     LightSystemBarIcons()
+    LaunchedEffect(pager.currentPage) { onPage(pager.currentPage) }
+    val enter = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { enter.animateTo(1f, tween(220)) }
 
     val cur = list.getOrNull(pager.currentPage)
 
-    Box(Modifier.fillMaxSize().background(Color.Black)) {
+    Box(
+        Modifier
+            .fillMaxSize()
+            .graphicsLayer {
+                alpha = enter.value
+                val s = 0.94f + 0.06f * enter.value
+                scaleX = s
+                scaleY = s
+            }
+            .background(Color.Black)
+    ) {
         HorizontalPager(
             state = pager,
             modifier = Modifier.fillMaxSize(),
@@ -211,6 +232,7 @@ private fun ZoomableImage(m: Media, onTap: () -> Unit) {
     var scale by remember { mutableFloatStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
     var box by remember { mutableStateOf(IntSize.Zero) }
+    val scope = rememberCoroutineScope()
 
     fun clamp(o: Offset, s: Float): Offset {
         val mx = box.width * (s - 1f) / 2f
@@ -225,13 +247,17 @@ private fun ZoomableImage(m: Media, onTap: () -> Unit) {
             .pointerInput(Unit) {
                 detectTapGestures(
                     onTap = { onTap() },
-                    onDoubleTap = {
-                        if (scale > 1f) {
-                            scale = 1f
-                            offset = Offset.Zero
-                        } else {
-                            scale = 2.5f
-                            offset = Offset.Zero
+                    onDoubleTap = { p ->
+                        val from = scale
+                        val fromO = offset
+                        val to = if (scale > 1f) 1f else 2.5f
+                        val c = Offset(box.width / 2f, box.height / 2f)
+                        val toO = if (to == 1f) Offset.Zero else clamp((c - p) * (to - 1f), to)
+                        scope.launch {
+                            animate(0f, 1f, animationSpec = tween(220)) { f, _ ->
+                                scale = from + (to - from) * f
+                                offset = fromO + (toO - fromO) * f
+                            }
                         }
                     },
                 )
@@ -246,9 +272,13 @@ private fun ZoomableImage(m: Media, onTap: () -> Unit) {
                             val pan = ev.calculatePan()
                             if (scale > 1f || ev.changes.size > 1) {
                                 val ns = (scale * zoom).coerceIn(1f, 6f)
+                                val no = if (ns <= 1f) Offset.Zero else clamp(offset + pan, ns)
+                                // At the zoomed edge, leave a sideways drag to the pager.
+                                val atEdge = ev.changes.size == 1 &&
+                                    abs(no.x - offset.x) < 0.5f && abs(pan.x) > abs(pan.y)
                                 scale = ns
-                                offset = if (ns <= 1f) Offset.Zero else clamp(offset + pan, ns)
-                                ev.changes.forEach { if (it.positionChanged()) it.consume() }
+                                offset = no
+                                if (!atEdge) ev.changes.forEach { if (it.positionChanged()) it.consume() }
                             }
                         }
                     } while (ev.changes.any { it.pressed })
