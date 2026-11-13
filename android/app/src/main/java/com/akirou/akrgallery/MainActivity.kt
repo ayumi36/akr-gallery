@@ -157,6 +157,7 @@ fun GalleryRoot(vm: GalleryVm = viewModel()) {
                     list = list,
                     start = vi,
                     onClose = { vm.viewer = null },
+                    onPage = { vm.viewer = it },
                     onShare = { shareMedia(ctx, listOf(it)) },
                     onDelete = { requestDelete(listOf(it)) },
                 )
