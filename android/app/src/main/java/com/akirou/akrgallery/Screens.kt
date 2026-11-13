@@ -197,7 +197,9 @@ fun tileBounds(state: LazyGridState, list: List<Media>, mediaIndex: Int): Rect? 
     val key = "m:$id"
     val info = state.layoutInfo.visibleItemsInfo.firstOrNull { it.key == key } ?: return null
     val o = info.offset
-    return Rect(o.x.toFloat(), o.y.toFloat(), (o.x + info.size.width).toFloat(), (o.y + info.size.height).toFloat())
+    // Item offsets are measured from the start of the content area, i.e. below the top content padding.
+    val top = (o.y + state.layoutInfo.beforeContentPadding).toFloat()
+    return Rect(o.x.toFloat(), top, (o.x + info.size.width).toFloat(), top + info.size.height)
 }
 
 /** Scrolls the grid (no animation) so the tile of [mediaIndex] is on screen. */
