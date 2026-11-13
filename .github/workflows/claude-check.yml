@@ -1,0 +1,43 @@
+name: Claude check
+
+on:
+  push:
+    branches: ["claude/**"]
+    paths: ["android/**", ".github/workflows/claude-check.yml"]
+  pull_request:
+    paths: ["android/**"]
+  workflow_dispatch:
+
+concurrency:
+  group: claude-check-${{ github.event_name }}-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+      - name: Prepare signing key
+        run: |
+          if base64 -d android/debug.keystore.b64 > android/app/debug.keystore 2>/dev/null && keytool -list -keystore android/app/debug.keystore -storetype PKCS12 -storepass android >/dev/null 2>&1; then
+            echo "Using committed keystore"
+          else
+            echo "Committed keystore unusable, generating a temporary one"
+            rm -f android/app/debug.keystore
+            keytool -genkeypair -keystore android/app/debug.keystore -storetype PKCS12 -storepass android -keypass android -alias androiddebugkey -keyalg EC -groupname secp256r1 -validity 36500 -dname "CN=AKR Gallery,O=AKR,C=US"
+          fi
+      - name: Build APK
+        working-directory: android
+        run: gradle --no-daemon assembleRelease
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: akr-gallery-apk
+          path: android/app/build/outputs/apk/release/*.apk
