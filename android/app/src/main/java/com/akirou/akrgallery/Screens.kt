@@ -59,7 +59,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -69,6 +68,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusManager
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -101,11 +101,19 @@ fun Shell(vm: GalleryVm, list: List<Media>, onDelete: (List<Media>) -> Unit) {
 
     val gridState = rememberLazyGridState()
     LaunchedEffect(vm.tab, vm.album) { gridState.scrollToItem(0) }
-    // Header is solid at the top and fades out as the grid scrolls under it.
-    val headerAlpha by remember {
-        derivedStateOf {
-            if (gridState.firstVisibleItemIndex > 0) 0f
-            else (1f - gridState.firstVisibleItemScrollOffset / 200f).coerceIn(0f, 1f)
+    // After the viewer closes, bring the last viewed photo back into view.
+    var lastViewed by remember { mutableStateOf<Int?>(null) }
+    LaunchedEffect(vm.viewer) {
+        val v = vm.viewer
+        if (v != null) {
+            lastViewed = v
+        } else {
+            val idx = lastViewed ?: return@LaunchedEffect
+            lastViewed = null
+            val cell = cellsOf(list).indexOfFirst { it is Cell.Item && it.index == idx }
+            if (cell >= 0 && gridState.layoutInfo.visibleItemsInfo.none { it.index == cell }) {
+                gridState.scrollToItem(cell)
+            }
         }
     }
 
@@ -162,7 +170,6 @@ fun Shell(vm: GalleryVm, list: List<Media>, onDelete: (List<Media>) -> Unit) {
                     onQuery = { vm.query = it },
                     placeholder = placeholder,
                     showBack = openAlbum != null,
-                    bgAlpha = headerAlpha,
                     focus = focus,
                     onBack = { vm.album = null },
                     onSelectAll = { vm.selected = list.map { it.id }.toSet() },
@@ -193,7 +200,6 @@ private fun SearchHeader(
     onQuery: (String) -> Unit,
     placeholder: String,
     showBack: Boolean,
-    bgAlpha: Float,
     focus: FocusManager,
     onBack: () -> Unit,
     onSelectAll: () -> Unit,
@@ -206,7 +212,13 @@ private fun SearchHeader(
     Row(
         Modifier
             .fillMaxWidth()
-            .background(cs.background.copy(alpha = bgAlpha))
+            .background(
+                Brush.verticalGradient(
+                    0f to cs.background,
+                    0.7f to cs.background.copy(alpha = 0.9f),
+                    1f to cs.background.copy(alpha = 0f),
+                )
+            )
             .statusBarsPadding()
             .height(HEADER_H)
             .padding(horizontal = 12.dp),
@@ -252,15 +264,23 @@ private fun SearchHeader(
                     Icon(Icons.Rounded.Close, "Clear", Modifier.size(18.dp), tint = cs.onSurfaceVariant)
                 }
             }
-            Box {
-                IconButton({ menu = true }, Modifier.size(40.dp)) {
-                    Icon(Icons.Rounded.MoreVert, "More", tint = cs.onSurfaceVariant)
-                }
-                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    DropdownMenuItem(text = { Text("Select all") }, onClick = { menu = false; onSelectAll() })
-                    DropdownMenuItem(text = { Text("Refresh") }, onClick = { menu = false; onRefresh() })
-                    DropdownMenuItem(text = { Text("App settings") }, onClick = { menu = false; onSettings() })
-                }
+        }
+        Box(
+            Modifier
+                .padding(start = 10.dp)
+                .size(52.dp)
+                .shadow(12.dp, CircleShape, ambientColor = cs.primary.copy(alpha = 0.25f), spotColor = cs.primary.copy(alpha = 0.35f))
+                .clip(CircleShape)
+                .background(cs.surface.copy(alpha = 0.97f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            IconButton({ menu = true }, Modifier.size(52.dp)) {
+                Icon(Icons.Rounded.MoreVert, "More", tint = cs.onSurfaceVariant)
+            }
+            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                DropdownMenuItem(text = { Text("Select all") }, onClick = { menu = false; onSelectAll() })
+                DropdownMenuItem(text = { Text("Refresh") }, onClick = { menu = false; onRefresh() })
+                DropdownMenuItem(text = { Text("App settings") }, onClick = { menu = false; onSettings() })
             }
         }
     }
@@ -326,13 +346,7 @@ private fun NavItem(icon: ImageVector, label: String, selected: Boolean, modifie
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Icon(icon, label, Modifier.size(22.dp), tint = fg)
-        Text(
-            label,
-            fontSize = 10.sp,
-            color = fg,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-        )
+        Icon(icon, label, Modifier.size(26.dp), tint = fg)
     }
 }
 
