@@ -6,6 +6,8 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -88,11 +90,28 @@ import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.HazeStyle
+import dev.chrisbanes.haze.HazeTint
+import dev.chrisbanes.haze.haze
+import dev.chrisbanes.haze.hazeChild
 
 private val HEADER_H = 68.dp
 private val NAV_H = 60.dp
 private val NAV_W = 300.dp
 private val NAV_GAP = 20.dp
+private val PlaceholderGray = Color(0xFF8E8E93)
+
+/** 52dp white circle with the header's soft lavender shadow (used by the 3-dots menu and the back button). */
+@Composable
+private fun Modifier.headerCircle(): Modifier {
+    val cs = MaterialTheme.colorScheme
+    return this
+        .size(52.dp)
+        .shadow(12.dp, CircleShape, ambientColor = cs.primary.copy(alpha = 0.25f), spotColor = cs.primary.copy(alpha = 0.35f))
+        .clip(CircleShape)
+        .background(cs.surface.copy(alpha = 0.97f))
+}
 
 @Composable
 fun Shell(
@@ -104,6 +123,7 @@ fun Shell(
 ) {
     val ctx = LocalContext.current
     val focus = LocalFocusManager.current
+    val hazeState = remember { HazeState() }
     val albums = remember(vm.items) { albumsOf(vm.items) }
     val q = vm.query.trim()
     val shownAlbums = remember(albums, q) {
@@ -131,26 +151,29 @@ fun Shell(
     }
 
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-        when {
-            !vm.loaded -> CircularProgressIndicator(Modifier.align(Alignment.Center))
-            vm.items.isEmpty() -> EmptyState("No photos or videos yet")
-            vm.tab == Tab.ALBUMS && openAlbum == null ->
-                if (shownAlbums.isEmpty()) EmptyState("No albums match")
-                else AlbumGrid(
-                    albums = shownAlbums,
+        // Everything the glass nav blurs lives inside this box.
+        Box(Modifier.fillMaxSize().haze(hazeState).background(MaterialTheme.colorScheme.background)) {
+            when {
+                !vm.loaded -> CircularProgressIndicator(Modifier.align(Alignment.Center))
+                vm.items.isEmpty() -> EmptyState("No photos or videos yet")
+                vm.tab == Tab.ALBUMS && openAlbum == null ->
+                    if (shownAlbums.isEmpty()) EmptyState("No albums match")
+                    else AlbumGrid(
+                        albums = shownAlbums,
+                        state = gridState,
+                        padding = PaddingValues(start = 16.dp, end = 16.dp, top = topPad + 8.dp, bottom = bottomPad),
+                        onOpen = { vm.album = it.id },
+                    )
+                list.isEmpty() -> EmptyState(if (q.isNotEmpty()) "No results for “$q”" else "Nothing here yet")
+                else -> MediaGrid(
+                    list = list,
+                    selected = vm.selected,
                     state = gridState,
-                    padding = PaddingValues(start = 16.dp, end = 16.dp, top = topPad + 8.dp, bottom = bottomPad),
-                    onOpen = { vm.album = it.id },
+                    padding = PaddingValues(top = topPad, bottom = bottomPad),
+                    onOpen = onOpen,
+                    onToggle = { vm.toggle(it) },
                 )
-            list.isEmpty() -> EmptyState(if (q.isNotEmpty()) "No results for “$q”" else "Nothing here yet")
-            else -> MediaGrid(
-                list = list,
-                selected = vm.selected,
-                state = gridState,
-                padding = PaddingValues(top = topPad, bottom = bottomPad),
-                onOpen = onOpen,
-                onToggle = { vm.toggle(it) },
-            )
+            }
         }
 
         Box(Modifier.align(Alignment.TopCenter)) {
@@ -178,6 +201,7 @@ fun Shell(
 
         FloatingNav(
             tab = vm.tab,
+            hazeState = hazeState,
             onTab = { t ->
                 vm.tab = t
                 vm.album = null
@@ -238,7 +262,11 @@ private fun SearchHeader(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (showBack) {
-            IconButton(onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = cs.onBackground) }
+            Box(Modifier.padding(end = 10.dp).headerCircle(), contentAlignment = Alignment.Center) {
+                IconButton(onBack, Modifier.size(52.dp)) {
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = cs.onSurfaceVariant)
+                }
+            }
         }
         Row(
             Modifier
@@ -266,7 +294,7 @@ private fun SearchHeader(
                     Text(
                         placeholder,
                         style = MaterialTheme.typography.bodyLarge,
-                        color = cs.onSurfaceVariant,
+                        color = PlaceholderGray,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -278,15 +306,7 @@ private fun SearchHeader(
                 }
             }
         }
-        Box(
-            Modifier
-                .padding(start = 10.dp)
-                .size(52.dp)
-                .shadow(12.dp, CircleShape, ambientColor = cs.primary.copy(alpha = 0.25f), spotColor = cs.primary.copy(alpha = 0.35f))
-                .clip(CircleShape)
-                .background(cs.surface.copy(alpha = 0.97f)),
-            contentAlignment = Alignment.Center,
-        ) {
+        Box(Modifier.padding(start = 10.dp).headerCircle(), contentAlignment = Alignment.Center) {
             IconButton({ menu = true }, Modifier.size(52.dp)) {
                 Icon(Icons.Rounded.MoreVert, "More", tint = cs.onSurfaceVariant)
             }
@@ -344,18 +364,32 @@ private fun SelectionHeader(count: Int, onClear: () -> Unit, onShare: () -> Unit
 
 /** 300 x 60 floating pill, 3 items. */
 @Composable
-private fun FloatingNav(tab: Tab, onTab: (Tab) -> Unit, modifier: Modifier = Modifier) {
+private fun FloatingNav(tab: Tab, hazeState: HazeState, onTab: (Tab) -> Unit, modifier: Modifier = Modifier) {
     val cs = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(NAV_H / 2)
+    val dark = isSystemInDarkTheme()
+    // Liquid glass: blurred backdrop + light tint + bright specular rim.
+    val glass = remember(dark) {
+        HazeStyle(
+            tint = HazeTint(Color.White.copy(alpha = if (dark) 0.10f else 0.32f)),
+            blurRadius = 24.dp,
+            noiseFactor = 0.04f,
+        )
+    }
+    val rim = Brush.linearGradient(
+        listOf(Color.White.copy(alpha = 0.9f), Color.White.copy(alpha = 0.08f), Color.White.copy(alpha = 0.55f))
+    )
     val itemW = (NAV_W - 12.dp) / 3
     val slide by animateDpAsState(itemW * tab.ordinal, spring(dampingRatio = 0.8f, stiffness = 380f), label = "navslide")
     Box(
         modifier
             .width(NAV_W)
             .height(NAV_H)
-            .shadow(14.dp, shape, ambientColor = cs.primary.copy(alpha = 0.3f), spotColor = cs.primary.copy(alpha = 0.4f))
+            .shadow(14.dp, shape, ambientColor = Color.Black.copy(alpha = 0.10f), spotColor = Color.Black.copy(alpha = 0.18f))
             .clip(shape)
-            .background(cs.surface.copy(alpha = 0.97f))
+            .hazeChild(state = hazeState, shape = shape, style = glass)
+            .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.28f), Color.White.copy(alpha = 0.04f))))
+            .border(1.dp, rim, shape)
             .padding(6.dp),
     ) {
         // Soft accent pill that slides to the active tab.
@@ -365,7 +399,9 @@ private fun FloatingNav(tab: Tab, onTab: (Tab) -> Unit, modifier: Modifier = Mod
                 .width(itemW)
                 .fillMaxHeight()
                 .clip(RoundedCornerShape(24.dp))
-                .background(cs.primary.copy(alpha = 0.18f))
+                .background(cs.primary.copy(alpha = 0.9f))
+                .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.30f), Color.Transparent)))
+                .border(1.dp, Color.White.copy(alpha = 0.45f), RoundedCornerShape(24.dp))
         )
         Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
             NavItem(Icons.Rounded.PhotoLibrary, "Photos", tab == Tab.PHOTOS, Modifier.weight(1f)) { onTab(Tab.PHOTOS) }
@@ -378,7 +414,7 @@ private fun FloatingNav(tab: Tab, onTab: (Tab) -> Unit, modifier: Modifier = Mod
 @Composable
 private fun NavItem(icon: ImageVector, label: String, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
-    val fg = if (selected) cs.primary else cs.onSurfaceVariant
+    val fg = if (selected) Color.White else cs.onSurfaceVariant
     Column(
         modifier
             .fillMaxHeight()
