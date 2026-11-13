@@ -13,6 +13,13 @@ import kotlinx.coroutines.withContext
 
 enum class Tab { PHOTOS, ALBUMS, VIDEOS }
 
+/** Virtual albums on the Albums tab. Real MediaStore bucket ids are small hashes, so these never clash. */
+const val ALBUM_ALL = Long.MIN_VALUE
+const val ALBUM_VIDEOS = Long.MIN_VALUE + 1
+const val ALBUM_OTHERS = Long.MIN_VALUE + 2
+const val ALBUM_GIFS = Long.MIN_VALUE + 3
+private val SPECIAL_ALBUMS = setOf(ALBUM_ALL, ALBUM_VIDEOS, ALBUM_OTHERS, ALBUM_GIFS)
+
 private fun matches(m: Media, s: String, days: DayLabeler): Boolean {
     if (m.name.contains(s, ignoreCase = true) || m.bucket.contains(s, ignoreCase = true)) return true
     if ((if (m.isVideo) "video" else "photo").contains(s)) return true
@@ -25,6 +32,8 @@ class GalleryVm(app: Application) : AndroidViewModel(app) {
     var tab by mutableStateOf(Tab.PHOTOS)
     /** Open album (bucket id) while on the Albums tab. */
     var album by mutableStateOf<Long?>(null)
+    /** True while an album opened from the Others page is showing, so Back returns there. */
+    private var fromOthers = false
     /** Index into visible() of the photo open in the full-screen viewer. */
     var viewer by mutableStateOf<Int?>(null)
     var selected by mutableStateOf<Set<Long>>(emptySet())
@@ -32,10 +41,28 @@ class GalleryVm(app: Application) : AndroidViewModel(app) {
 
     private var job: Job? = null
 
+    fun openAlbum(id: Long, fromOthers: Boolean = false) {
+        this.fromOthers = fromOthers
+        album = id
+    }
+
+    fun closeAlbum() {
+        if (fromOthers) {
+            fromOthers = false
+            album = ALBUM_OTHERS
+        } else {
+            album = null
+        }
+    }
+
     fun visible(): List<Media> {
         val a = album
         val base = when {
             tab == Tab.VIDEOS -> items.filter { it.isVideo }
+            tab == Tab.ALBUMS && a == ALBUM_ALL -> items
+            tab == Tab.ALBUMS && a == ALBUM_VIDEOS -> items.filter { it.isVideo }
+            tab == Tab.ALBUMS && a == ALBUM_GIFS -> items.filter { it.mime == "image/gif" }
+            tab == Tab.ALBUMS && a == ALBUM_OTHERS -> emptyList()
             tab == Tab.ALBUMS && a != null -> items.filter { it.bucketId == a }
             else -> items
         }
@@ -68,7 +95,7 @@ class GalleryVm(app: Application) : AndroidViewModel(app) {
             val ids = r.mapTo(HashSet()) { it.id }
             selected = selected.filter { it in ids }.toSet()
             val a = album
-            if (a != null && r.none { it.bucketId == a }) album = null
+            if (a != null && a !in SPECIAL_ALBUMS && r.none { it.bucketId == a }) album = null
             if (visible().isEmpty()) viewer = null
         }
     }
