@@ -13,9 +13,9 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.spring
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.withFrameNanos
@@ -156,20 +156,21 @@ fun GalleryRoot(vm: GalleryVm = viewModel()) {
     // Grow-from-tile open / shrink-back-to-tile close.
     val gridState = rememberLazyGridState()
     val scope = rememberCoroutineScope()
-    val progress = remember { Animatable(0f) }
-    var hero by remember { mutableStateOf<Hero?>(null) }
+    val heroes = remember { mutableStateListOf<HeroAnim>() }
     var closing by remember { mutableStateOf(false) }
+    // Critically damped spring: keeps its velocity when interrupted, so it can be re-targeted.
+    val heroSpec = remember { spring<Float>(dampingRatio = 1f, stiffness = 420f) }
 
     val openItem: (Int) -> Unit = open@{ i ->
         if (vm.viewer != null) return@open
         val m = list.getOrNull(i) ?: return@open
-        val from = tileBounds(gridState, list, i)
+        val h = HeroAnim(m, tileBounds(gridState, list, i))
+        heroes.add(h)
+        vm.viewer = i
         scope.launch {
-            vm.viewer = i
-            hero = Hero(m, from)
-            progress.snapTo(0f)
-            progress.animateTo(1f, tween(340, easing = FastOutSlowInEasing))
-            hero = null
+            // If a close takes this flight over, animateTo is cancelled and the close removes it.
+            h.progress.animateTo(1f, heroSpec)
+            heroes.remove(h)
         }
     }
     val closeViewer: () -> Unit = close@{
@@ -184,12 +185,20 @@ fun GalleryRoot(vm: GalleryVm = viewModel()) {
         scope.launch {
             revealTile(gridState, list, i)
             withFrameNanos { }
-            hero = Hero(m, tileBounds(gridState, list, i))
-            progress.snapTo(1f)
-            progress.animateTo(0f, tween(300, easing = FastOutSlowInEasing))
-            hero = null
+            val to = tileBounds(gridState, list, i)
+            // Still opening? Turn that flight around from where it is instead of restarting.
+            val h = heroes.lastOrNull { it.opening && it.m.id == m.id }
+                ?: HeroAnim(m, to).also {
+                    it.progress.snapTo(1f)
+                    heroes.add(it)
+                }
+            h.from = to
+            h.opening = false
+            // The grid is usable again right away, a new tile can open while this one shrinks.
             vm.viewer = null
             closing = false
+            h.progress.animateTo(0f, heroSpec)
+            heroes.remove(h)
         }
     }
     BackHandler(enabled = vm.viewer != null) { closeViewer() }
@@ -206,7 +215,7 @@ fun GalleryRoot(vm: GalleryVm = viewModel()) {
             val vi = vm.viewer
             if (vi != null && list.isNotEmpty()) {
                 // Hidden while the hero image is flying; the real pager takes over when it lands.
-                Box(Modifier.fillMaxSize().graphicsLayer { alpha = if (hero != null) 0f else 1f }) {
+                Box(Modifier.fillMaxSize().graphicsLayer { alpha = if (heroes.any { it.opening }) 0f else 1f }) {
                     Viewer(
                         list = list,
                         start = vi,
@@ -217,7 +226,7 @@ fun GalleryRoot(vm: GalleryVm = viewModel()) {
                     )
                 }
             }
-            hero?.let { HeroOverlay(it, progress) }
+            for (h in heroes) key(h) { HeroOverlay(h) }
         }
     }
 }
