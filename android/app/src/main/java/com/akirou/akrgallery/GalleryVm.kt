@@ -11,7 +11,16 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-enum class Tab { PHOTOS, ALBUMS }
+enum class Tab { PHOTOS, ALBUMS, VIDEOS }
+
+private fun matches(m: Media, query: String): Boolean {
+    val s = query.trim().lowercase()
+    if (s.isEmpty()) return true
+    return m.name.lowercase().contains(s) ||
+        m.bucket.lowercase().contains(s) ||
+        (if (m.isVideo) "video" else "photo").contains(s) ||
+        dayLabel(m.dateMs).lowercase().contains(s)
+}
 
 class GalleryVm(app: Application) : AndroidViewModel(app) {
     var items by mutableStateOf<List<Media>>(emptyList()); private set
@@ -22,12 +31,18 @@ class GalleryVm(app: Application) : AndroidViewModel(app) {
     /** Index into visible() of the photo open in the full-screen viewer. */
     var viewer by mutableStateOf<Int?>(null)
     var selected by mutableStateOf<Set<Long>>(emptySet())
+    var query by mutableStateOf("")
 
     private var job: Job? = null
 
     fun visible(): List<Media> {
         val a = album
-        return if (tab == Tab.ALBUMS && a != null) items.filter { it.bucketId == a } else items
+        val base = when {
+            tab == Tab.VIDEOS -> items.filter { it.isVideo }
+            tab == Tab.ALBUMS && a != null -> items.filter { it.bucketId == a }
+            else -> items
+        }
+        return if (query.isBlank()) base else base.filter { matches(it, query) }
     }
 
     fun selectedMedia(): List<Media> = items.filter { it.id in selected }
@@ -46,10 +61,9 @@ class GalleryVm(app: Application) : AndroidViewModel(app) {
             loaded = true
             val ids = r.mapTo(HashSet()) { it.id }
             selected = selected.filter { it in ids }.toSet()
-            if (visible().isEmpty()) {
-                viewer = null
-                album = null
-            }
+            val a = album
+            if (a != null && r.none { it.bucketId == a }) album = null
+            if (visible().isEmpty()) viewer = null
         }
     }
 }
