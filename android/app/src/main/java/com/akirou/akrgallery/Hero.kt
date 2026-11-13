@@ -7,6 +7,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -19,7 +20,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
@@ -49,6 +52,8 @@ private fun fitSize(aspect: Float, sw: Float, sh: Float): Rect {
 @Composable
 fun HeroOverlay(hero: Hero, progress: Animatable<Float, AnimationVector1D>) {
     val ctx = LocalContext.current
+    // XXL corners at the tile, easing to square as the photo fills the screen.
+    val radius = with(LocalDensity.current) { 32.dp.toPx() }
     var aspect by remember(hero.m.id) {
         mutableFloatStateOf(
             if (hero.m.width > 0 && hero.m.height > 0) hero.m.width.toFloat() / hero.m.height else 0f
@@ -82,6 +87,9 @@ fun HeroOverlay(hero: Hero, progress: Animatable<Float, AnimationVector1D>) {
                 val y = lerp(from.top, to.top, t).roundToInt()
                 val p = measurable.measure(Constraints.fixed(w, h))
                 layout(c.maxWidth, c.maxHeight) { p.place(x, y) }
+            }.graphicsLayer {
+                shape = RoundedCornerShape(lerp(radius, 0f, progress.value))
+                clip = true
             }
         ) {
             AsyncImage(
