@@ -488,7 +488,7 @@ private fun Thumb(
             .combinedClickable(onClick = onClick, onLongClick = onLong)
     ) {
         AsyncImage(
-            model = m.uri,
+            model = remember(m.id) { ThumbKey(m.uri, 320) },
             contentDescription = null,
             contentScale = ContentScale.Crop,
             modifier = Modifier
@@ -549,7 +549,7 @@ private fun AlbumGrid(
         items(albums, key = { it.id }) { a ->
             Column(Modifier.clip(RoundedCornerShape(18.dp)).clickable { onOpen(a) }) {
                 AsyncImage(
-                    model = a.cover.uri,
+                    model = remember(a.cover.id) { ThumbKey(a.cover.uri, 512) },
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
