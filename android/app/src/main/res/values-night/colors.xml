@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="bg">#17131C</color>
+    <!-- Same black as the Compose dark background, so cold start does not flash a different shade. -->
+    <color name="bg">#000000</color>
 </resources>

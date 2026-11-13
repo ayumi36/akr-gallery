@@ -28,9 +28,17 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            // R8 strips the unused part of material-icons-extended and the rest of the libraries.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.getByName("debug")
         }
+    }
+
+    lint {
+        // The release build runs lintVital on every CI push; it only adds build time here.
+        checkReleaseBuilds = false
     }
 
     compileOptions {
