@@ -1,6 +1,7 @@
 package com.akirou.akrgallery
 
-import android.net.Uri
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -11,171 +12,332 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PhotoAlbum
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusManager
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 
+private val HEADER_H = 68.dp
+private val NAV_H = 60.dp
+private val NAV_W = 300.dp
+private val NAV_GAP = 20.dp
+
 @Composable
 fun Shell(vm: GalleryVm, list: List<Media>, onDelete: (List<Media>) -> Unit) {
     val ctx = LocalContext.current
+    val focus = LocalFocusManager.current
     val albums = remember(vm.items) { albumsOf(vm.items) }
+    val q = vm.query.trim()
+    val shownAlbums = remember(albums, q) {
+        if (q.isEmpty()) albums else albums.filter { it.name.contains(q, ignoreCase = true) }
+    }
     val selecting = vm.selected.isNotEmpty()
     val openAlbum = if (vm.tab == Tab.ALBUMS) albums.firstOrNull { it.id == vm.album } else null
 
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        topBar = {
-            TopHeader(
-                title = when {
-                    selecting -> "${vm.selected.size} selected"
-                    openAlbum != null -> openAlbum.name
-                    vm.tab == Tab.ALBUMS -> "Albums"
-                    else -> "Photos"
-                },
-                subtitle = when {
-                    selecting -> null
-                    vm.tab == Tab.ALBUMS && openAlbum == null -> "${albums.size} albums"
-                    else -> "${list.size} items"
-                },
-                big = !selecting && openAlbum == null,
-                showBack = !selecting && openAlbum != null,
-                selecting = selecting,
-                onBack = { vm.album = null },
-                onClear = { vm.selected = emptySet() },
-                onShare = { shareMedia(ctx, vm.selectedMedia()) },
-                onDelete = { onDelete(vm.selectedMedia()) },
+    val gridState = rememberLazyGridState()
+    LaunchedEffect(vm.tab, vm.album) { gridState.scrollToItem(0) }
+    // Header is solid at the top and fades out as the grid scrolls under it.
+    val headerAlpha by remember {
+        derivedStateOf {
+            if (gridState.firstVisibleItemIndex > 0) 0f
+            else (1f - gridState.firstVisibleItemScrollOffset / 200f).coerceIn(0f, 1f)
+        }
+    }
+
+    BackHandler(enabled = vm.query.isNotEmpty() && !selecting && vm.viewer == null) {
+        vm.query = ""
+        focus.clearFocus()
+    }
+
+    val topPad = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + HEADER_H
+    val bottomPad = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() +
+        NAV_GAP + NAV_H + NAV_GAP
+
+    val placeholder = when {
+        openAlbum != null -> "Search in ${openAlbum.name}"
+        vm.tab == Tab.ALBUMS -> "Search albums"
+        vm.tab == Tab.VIDEOS -> "Search videos"
+        else -> "Search photos"
+    }
+
+    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        when {
+            !vm.loaded -> CircularProgressIndicator(Modifier.align(Alignment.Center))
+            vm.items.isEmpty() -> EmptyState("No photos or videos yet")
+            vm.tab == Tab.ALBUMS && openAlbum == null ->
+                if (shownAlbums.isEmpty()) EmptyState("No albums match")
+                else AlbumGrid(
+                    albums = shownAlbums,
+                    state = gridState,
+                    padding = PaddingValues(start = 16.dp, end = 16.dp, top = topPad + 8.dp, bottom = bottomPad),
+                    onOpen = { vm.album = it.id },
+                )
+            list.isEmpty() -> EmptyState(if (q.isNotEmpty()) "No results for “$q”" else "Nothing here yet")
+            else -> MediaGrid(
+                list = list,
+                selected = vm.selected,
+                state = gridState,
+                padding = PaddingValues(top = topPad, bottom = bottomPad),
+                onOpen = { vm.viewer = it },
+                onToggle = { vm.toggle(it) },
             )
-        },
-        bottomBar = {
-            NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                NavigationBarItem(
-                    selected = vm.tab == Tab.PHOTOS,
-                    onClick = { vm.tab = Tab.PHOTOS; vm.album = null; vm.selected = emptySet() },
-                    icon = { Icon(Icons.Rounded.PhotoLibrary, null) },
-                    label = { Text("Photos") },
+        }
+
+        Box(Modifier.align(Alignment.TopCenter)) {
+            if (selecting) {
+                SelectionHeader(
+                    count = vm.selected.size,
+                    onClear = { vm.selected = emptySet() },
+                    onShare = { shareMedia(ctx, vm.selectedMedia()) },
+                    onDelete = { onDelete(vm.selectedMedia()) },
                 )
-                NavigationBarItem(
-                    selected = vm.tab == Tab.ALBUMS,
-                    onClick = { vm.tab = Tab.ALBUMS; vm.album = null; vm.selected = emptySet() },
-                    icon = { Icon(Icons.Rounded.PhotoAlbum, null) },
-                    label = { Text("Albums") },
-                )
-            }
-        },
-    ) { pad ->
-        Box(Modifier.fillMaxSize().padding(pad)) {
-            when {
-                !vm.loaded -> CircularProgressIndicator(Modifier.align(Alignment.Center))
-                vm.items.isEmpty() -> EmptyState()
-                vm.tab == Tab.ALBUMS && openAlbum == null ->
-                    AlbumGrid(albums) { vm.album = it.id }
-                else -> MediaGrid(
-                    list = list,
-                    selected = vm.selected,
-                    onOpen = { vm.viewer = it },
-                    onToggle = { vm.toggle(it) },
+            } else {
+                SearchHeader(
+                    query = vm.query,
+                    onQuery = { vm.query = it },
+                    placeholder = placeholder,
+                    showBack = openAlbum != null,
+                    bgAlpha = headerAlpha,
+                    focus = focus,
+                    onBack = { vm.album = null },
+                    onSelectAll = { vm.selected = list.map { it.id }.toSet() },
+                    onRefresh = { vm.refresh() },
+                    onSettings = { openAppSettings(ctx) },
                 )
             }
         }
+
+        FloatingNav(
+            tab = vm.tab,
+            onTab = { t ->
+                vm.tab = t
+                vm.album = null
+                vm.selected = emptySet()
+            },
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(bottom = NAV_GAP),
+        )
     }
 }
 
 @Composable
-private fun TopHeader(
-    title: String,
-    subtitle: String?,
-    big: Boolean,
+private fun SearchHeader(
+    query: String,
+    onQuery: (String) -> Unit,
+    placeholder: String,
     showBack: Boolean,
-    selecting: Boolean,
+    bgAlpha: Float,
+    focus: FocusManager,
     onBack: () -> Unit,
-    onClear: () -> Unit,
-    onShare: () -> Unit,
-    onDelete: () -> Unit,
+    onSelectAll: () -> Unit,
+    onRefresh: () -> Unit,
+    onSettings: () -> Unit,
 ) {
+    val cs = MaterialTheme.colorScheme
+    val pill = RoundedCornerShape(28.dp)
+    var menu by remember { mutableStateOf(false) }
     Row(
         Modifier
             .fillMaxWidth()
+            .background(cs.background.copy(alpha = bgAlpha))
             .statusBarsPadding()
-            .height(68.dp)
-            .padding(horizontal = 8.dp),
+            .height(HEADER_H)
+            .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        when {
-            selecting -> IconButton(onClear) { Icon(Icons.Rounded.Close, "Clear selection") }
-            showBack -> IconButton(onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
+        if (showBack) {
+            IconButton(onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = cs.onBackground) }
         }
-        Column(
+        Row(
             Modifier
                 .weight(1f)
-                .padding(start = if (selecting || showBack) 4.dp else 12.dp)
+                .height(52.dp)
+                .shadow(12.dp, pill, ambientColor = cs.primary.copy(alpha = 0.25f), spotColor = cs.primary.copy(alpha = 0.35f))
+                .clip(pill)
+                .background(cs.surface.copy(alpha = 0.97f))
+                .padding(start = 18.dp, end = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                title,
-                style = if (big) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                color = MaterialTheme.colorScheme.onBackground,
-            )
-            if (subtitle != null) {
-                Text(
-                    subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+            Icon(Icons.Rounded.Search, null, Modifier.size(22.dp), tint = cs.onSurfaceVariant)
+            Box(Modifier.weight(1f).padding(horizontal = 10.dp)) {
+                BasicTextField(
+                    value = query,
+                    onValueChange = onQuery,
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = cs.onSurface),
+                    cursorBrush = SolidColor(cs.primary),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }),
+                    modifier = Modifier.fillMaxWidth(),
                 )
+                if (query.isEmpty()) {
+                    Text(
+                        placeholder,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = cs.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
-        }
-        if (selecting) {
-            IconButton(onShare) { Icon(Icons.Rounded.Share, "Share") }
-            IconButton(onDelete) { Icon(Icons.Rounded.Delete, "Delete") }
+            if (query.isNotEmpty()) {
+                IconButton({ onQuery("") }, Modifier.size(36.dp)) {
+                    Icon(Icons.Rounded.Close, "Clear", Modifier.size(18.dp), tint = cs.onSurfaceVariant)
+                }
+            }
+            Box {
+                IconButton({ menu = true }, Modifier.size(40.dp)) {
+                    Icon(Icons.Rounded.MoreVert, "More", tint = cs.onSurfaceVariant)
+                }
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    DropdownMenuItem(text = { Text("Select all") }, onClick = { menu = false; onSelectAll() })
+                    DropdownMenuItem(text = { Text("Refresh") }, onClick = { menu = false; onRefresh() })
+                    DropdownMenuItem(text = { Text("App settings") }, onClick = { menu = false; onSettings() })
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun EmptyState() {
+private fun SelectionHeader(count: Int, onClear: () -> Unit, onShare: () -> Unit, onDelete: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.background)
+            .statusBarsPadding()
+            .height(HEADER_H)
+            .padding(horizontal = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconButton(onClear) { Icon(Icons.Rounded.Close, "Clear selection") }
+        Text(
+            "$count selected",
+            Modifier.weight(1f).padding(start = 4.dp),
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onBackground,
+        )
+        IconButton(onShare) { Icon(Icons.Rounded.Share, "Share") }
+        IconButton(onDelete) { Icon(Icons.Rounded.Delete, "Delete") }
+    }
+}
+
+/** 300 x 60 floating pill, 3 items. */
+@Composable
+private fun FloatingNav(tab: Tab, onTab: (Tab) -> Unit, modifier: Modifier = Modifier) {
+    val cs = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(NAV_H / 2)
+    Row(
+        modifier
+            .width(NAV_W)
+            .height(NAV_H)
+            .shadow(14.dp, shape, ambientColor = cs.primary.copy(alpha = 0.3f), spotColor = cs.primary.copy(alpha = 0.4f))
+            .clip(shape)
+            .background(cs.surface.copy(alpha = 0.97f))
+            .padding(6.dp),
+        horizontalArrangement = Arrangement.SpaceEvenly,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        NavItem(Icons.Rounded.PhotoLibrary, "Photos", tab == Tab.PHOTOS, Modifier.weight(1f)) { onTab(Tab.PHOTOS) }
+        NavItem(Icons.Rounded.PhotoAlbum, "Albums", tab == Tab.ALBUMS, Modifier.weight(1f)) { onTab(Tab.ALBUMS) }
+        NavItem(Icons.Rounded.Videocam, "Videos", tab == Tab.VIDEOS, Modifier.weight(1f)) { onTab(Tab.VIDEOS) }
+    }
+}
+
+@Composable
+private fun NavItem(icon: ImageVector, label: String, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    val bg by animateColorAsState(if (selected) cs.primaryContainer else Color.Transparent, label = "navbg")
+    val fg = if (selected) cs.onPrimaryContainer else cs.onSurfaceVariant
+    Column(
+        modifier
+            .fillMaxHeight()
+            .clip(RoundedCornerShape(24.dp))
+            .background(bg)
+            .clickable(onClick = onClick),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Icon(icon, label, Modifier.size(22.dp), tint = fg)
+        Text(
+            label,
+            fontSize = 10.sp,
+            color = fg,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+        )
+    }
+}
+
+@Composable
+private fun EmptyState(message: String) {
     Column(
         Modifier.fillMaxSize().padding(32.dp),
         verticalArrangement = Arrangement.Center,
@@ -187,7 +349,7 @@ private fun EmptyState() {
             tint = MaterialTheme.colorScheme.outline,
         )
         Text(
-            "No photos or videos yet",
+            message,
             Modifier.padding(top = 12.dp),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -217,14 +379,18 @@ private fun cellsOf(list: List<Media>): List<Cell> {
 fun MediaGrid(
     list: List<Media>,
     selected: Set<Long>,
+    state: LazyGridState,
+    padding: PaddingValues,
     onOpen: (Int) -> Unit,
     onToggle: (Long) -> Unit,
 ) {
     val cells = remember(list) { cellsOf(list) }
     val selecting = selected.isNotEmpty()
     LazyVerticalGrid(
-        columns = GridCells.Fixed(3),
+        columns = GridCells.Fixed(4),
+        state = state,
         modifier = Modifier.fillMaxSize(),
+        contentPadding = padding,
         horizontalArrangement = Arrangement.spacedBy(2.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
@@ -268,7 +434,7 @@ private fun Thumb(
     onClick: () -> Unit,
     onLong: () -> Unit,
 ) {
-    val inset by animateDpAsState(if (selected) 10.dp else 0.dp, label = "inset")
+    val inset by animateDpAsState(if (selected) 8.dp else 0.dp, label = "inset")
     Box(
         Modifier
             .aspectRatio(1f)
@@ -288,22 +454,22 @@ private fun Thumb(
             Row(
                 Modifier
                     .align(Alignment.BottomStart)
-                    .padding(6.dp)
-                    .clip(RoundedCornerShape(10.dp))
+                    .padding(4.dp)
+                    .clip(RoundedCornerShape(8.dp))
                     .background(Color.Black.copy(alpha = 0.55f))
-                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                    .padding(horizontal = 4.dp, vertical = 1.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(Icons.Rounded.PlayArrow, null, Modifier.size(14.dp), tint = Color.White)
-                Text(fmtDuration(m.durationMs), color = Color.White, fontSize = 11.sp)
+                Icon(Icons.Rounded.PlayArrow, null, Modifier.size(12.dp), tint = Color.White)
+                Text(fmtDuration(m.durationMs), color = Color.White, fontSize = 10.sp)
             }
         }
         if (selecting) {
             Box(
                 Modifier
                     .align(Alignment.TopStart)
-                    .padding(6.dp)
-                    .size(22.dp)
+                    .padding(4.dp)
+                    .size(20.dp)
                     .clip(CircleShape)
                     .background(if (selected) Color.White else Color.Black.copy(alpha = 0.25f)),
                 contentAlignment = Alignment.Center,
@@ -311,7 +477,7 @@ private fun Thumb(
                 Icon(
                     if (selected) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
                     null,
-                    Modifier.size(22.dp),
+                    Modifier.size(20.dp),
                     tint = if (selected) MaterialTheme.colorScheme.primary else Color.White,
                 )
             }
@@ -320,11 +486,17 @@ private fun Thumb(
 }
 
 @Composable
-private fun AlbumGrid(albums: List<Album>, onOpen: (Album) -> Unit) {
+private fun AlbumGrid(
+    albums: List<Album>,
+    state: LazyGridState,
+    padding: PaddingValues,
+    onOpen: (Album) -> Unit,
+) {
     LazyVerticalGrid(
         columns = GridCells.Fixed(2),
+        state = state,
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
+        contentPadding = padding,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
