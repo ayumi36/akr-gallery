@@ -73,6 +73,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusManager
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -94,7 +95,13 @@ private val NAV_W = 300.dp
 private val NAV_GAP = 20.dp
 
 @Composable
-fun Shell(vm: GalleryVm, list: List<Media>, onDelete: (List<Media>) -> Unit) {
+fun Shell(
+    vm: GalleryVm,
+    list: List<Media>,
+    gridState: LazyGridState,
+    onOpen: (Int) -> Unit,
+    onDelete: (List<Media>) -> Unit,
+) {
     val ctx = LocalContext.current
     val focus = LocalFocusManager.current
     val albums = remember(vm.items) { albumsOf(vm.items) }
@@ -105,23 +112,7 @@ fun Shell(vm: GalleryVm, list: List<Media>, onDelete: (List<Media>) -> Unit) {
     val selecting = vm.selected.isNotEmpty()
     val openAlbum = if (vm.tab == Tab.ALBUMS) albums.firstOrNull { it.id == vm.album } else null
 
-    val gridState = rememberLazyGridState()
     LaunchedEffect(vm.tab, vm.album) { gridState.scrollToItem(0) }
-    // After the viewer closes, bring the last viewed photo back into view.
-    var lastViewed by remember { mutableStateOf<Int?>(null) }
-    LaunchedEffect(vm.viewer) {
-        val v = vm.viewer
-        if (v != null) {
-            lastViewed = v
-        } else {
-            val idx = lastViewed ?: return@LaunchedEffect
-            lastViewed = null
-            val cell = cellsOf(list).indexOfFirst { it is Cell.Item && it.index == idx }
-            if (cell >= 0 && gridState.layoutInfo.visibleItemsInfo.none { it.index == cell }) {
-                gridState.scrollToItem(cell)
-            }
-        }
-    }
 
     BackHandler(enabled = vm.query.isNotEmpty() && !selecting && vm.viewer == null) {
         vm.query = ""
@@ -157,7 +148,7 @@ fun Shell(vm: GalleryVm, list: List<Media>, onDelete: (List<Media>) -> Unit) {
                 selected = vm.selected,
                 state = gridState,
                 padding = PaddingValues(top = topPad, bottom = bottomPad),
-                onOpen = { vm.viewer = it },
+                onOpen = onOpen,
                 onToggle = { vm.toggle(it) },
             )
         }
@@ -198,6 +189,22 @@ fun Shell(vm: GalleryVm, list: List<Media>, onDelete: (List<Media>) -> Unit) {
                 .padding(bottom = NAV_GAP),
         )
     }
+}
+
+/** Screen-space bounds of media item [mediaIndex]'s tile, or null if it is not on screen. */
+fun tileBounds(state: LazyGridState, list: List<Media>, mediaIndex: Int): Rect? {
+    val id = list.getOrNull(mediaIndex)?.id ?: return null
+    val key = "m:$id"
+    val info = state.layoutInfo.visibleItemsInfo.firstOrNull { it.key == key } ?: return null
+    val o = info.offset
+    return Rect(o.x.toFloat(), o.y.toFloat(), (o.x + info.size.width).toFloat(), (o.y + info.size.height).toFloat())
+}
+
+/** Scrolls the grid (no animation) so the tile of [mediaIndex] is on screen. */
+suspend fun revealTile(state: LazyGridState, list: List<Media>, mediaIndex: Int) {
+    if (tileBounds(state, list, mediaIndex) != null) return
+    val cell = cellsOf(list).indexOfFirst { it is Cell.Item && it.index == mediaIndex }
+    if (cell >= 0) state.scrollToItem(cell)
 }
 
 @Composable
