@@ -92,6 +92,8 @@ fun Viewer(
             state = pager,
             modifier = Modifier.fillMaxSize(),
             pageSpacing = 12.dp,
+            // Keep the neighbours loaded so a swipe never lands on a black page.
+            beyondViewportPageCount = 1,
             key = { list.getOrNull(it)?.id ?: it },
         ) { page ->
             val m = list.getOrNull(page)
@@ -185,6 +187,12 @@ private fun InfoRow(label: String, value: String) {
 
 @Composable
 private fun VideoPage(m: Media, onTap: () -> Unit, onPlay: () -> Unit) {
+    val ctx = LocalContext.current
+    val request = remember(m.id) {
+        ImageRequest.Builder(ctx).data(m.uri)
+            .placeholderMemoryCacheKey(thumbKeyString(m.uri, thumbPx(ctx)))
+            .build()
+    }
     Box(
         Modifier
             .fillMaxSize()
@@ -192,7 +200,7 @@ private fun VideoPage(m: Media, onTap: () -> Unit, onPlay: () -> Unit) {
         contentAlignment = Alignment.Center,
     ) {
         AsyncImage(
-            model = m.uri,
+            model = request,
             contentDescription = null,
             contentScale = ContentScale.Fit,
             modifier = Modifier.fillMaxSize(),
@@ -220,6 +228,13 @@ private fun ZoomableImage(m: Media, onTap: () -> Unit) {
     var offset by remember { mutableStateOf(Offset.Zero) }
     var box by remember { mutableStateOf(IntSize.Zero) }
     val scope = rememberCoroutineScope()
+    val ctx = LocalContext.current
+    // The grid thumbnail is already in memory, so it shows instantly while the full image decodes.
+    val request = remember(m.id) {
+        ImageRequest.Builder(ctx).data(m.uri).size(2400)
+            .placeholderMemoryCacheKey(thumbKeyString(m.uri, thumbPx(ctx)))
+            .build()
+    }
 
     fun clamp(o: Offset, s: Float): Offset {
         val mx = box.width * (s - 1f) / 2f
@@ -273,7 +288,7 @@ private fun ZoomableImage(m: Media, onTap: () -> Unit) {
             },
     ) {
         AsyncImage(
-            model = ImageRequest.Builder(LocalContext.current).data(m.uri).size(2400).build(),
+            model = request,
             contentDescription = null,
             contentScale = ContentScale.Fit,
             modifier = Modifier
