@@ -13,13 +13,11 @@ import kotlinx.coroutines.withContext
 
 enum class Tab { PHOTOS, ALBUMS, VIDEOS }
 
-private fun matches(m: Media, query: String): Boolean {
-    val s = query.trim().lowercase()
-    if (s.isEmpty()) return true
-    return m.name.lowercase().contains(s) ||
-        m.bucket.lowercase().contains(s) ||
-        (if (m.isVideo) "video" else "photo").contains(s) ||
-        dayLabel(m.dateMs).lowercase().contains(s)
+private fun matches(m: Media, s: String, days: HashMap<Long, String>): Boolean {
+    if (m.name.contains(s, ignoreCase = true) || m.bucket.contains(s, ignoreCase = true)) return true
+    if ((if (m.isVideo) "video" else "photo").contains(s)) return true
+    // 15-min buckets never straddle local midnight, so one label per bucket is safe.
+    return days.getOrPut(m.dateMs / 900_000L) { dayLabel(m.dateMs).lowercase() }.contains(s)
 }
 
 class GalleryVm(app: Application) : AndroidViewModel(app) {
@@ -42,7 +40,10 @@ class GalleryVm(app: Application) : AndroidViewModel(app) {
             tab == Tab.ALBUMS && a != null -> items.filter { it.bucketId == a }
             else -> items
         }
-        return if (query.isBlank()) base else base.filter { matches(it, query) }
+        if (query.isBlank()) return base
+        val s = query.trim().lowercase()
+        val days = HashMap<Long, String>()
+        return base.filter { matches(it, s, days) }
     }
 
     fun selectedMedia(): List<Media> = items.filter { it.id in selected }
@@ -56,7 +57,11 @@ class GalleryVm(app: Application) : AndroidViewModel(app) {
         job = viewModelScope.launch {
             val r = withContext(Dispatchers.IO) {
                 runCatching { MediaRepo.load(getApplication()) }.getOrNull()
-            } ?: return@launch
+            }
+            if (r == null) {
+                loaded = true
+                return@launch
+            }
             items = r
             loaded = true
             val ids = r.mapTo(HashSet()) { it.id }
