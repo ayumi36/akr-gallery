@@ -1,8 +1,9 @@
 package com.akirou.akrgallery
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -47,7 +49,10 @@ import androidx.compose.material.icons.rounded.PhotoAlbum
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.SelectAll
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.CircularProgressIndicator
@@ -68,7 +73,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusManager
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -78,6 +82,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
@@ -212,13 +217,6 @@ private fun SearchHeader(
     Row(
         Modifier
             .fillMaxWidth()
-            .background(
-                Brush.verticalGradient(
-                    0f to cs.background,
-                    0.7f to cs.background.copy(alpha = 0.9f),
-                    1f to cs.background.copy(alpha = 0f),
-                )
-            )
             .statusBarsPadding()
             .height(HEADER_H)
             .padding(horizontal = 12.dp),
@@ -277,13 +275,32 @@ private fun SearchHeader(
             IconButton({ menu = true }, Modifier.size(52.dp)) {
                 Icon(Icons.Rounded.MoreVert, "More", tint = cs.onSurfaceVariant)
             }
-            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                DropdownMenuItem(text = { Text("Select all") }, onClick = { menu = false; onSelectAll() })
-                DropdownMenuItem(text = { Text("Refresh") }, onClick = { menu = false; onRefresh() })
-                DropdownMenuItem(text = { Text("App settings") }, onClick = { menu = false; onSettings() })
+            DropdownMenu(
+                expanded = menu,
+                onDismissRequest = { menu = false },
+                offset = DpOffset(0.dp, 8.dp),
+                shape = RoundedCornerShape(22.dp),
+                containerColor = cs.surface,
+                tonalElevation = 0.dp,
+                shadowElevation = 12.dp,
+                border = BorderStroke(1.dp, cs.outlineVariant),
+            ) {
+                MenuRow(Icons.Rounded.SelectAll, "Select all") { menu = false; onSelectAll() }
+                MenuRow(Icons.Rounded.Refresh, "Refresh") { menu = false; onRefresh() }
+                MenuRow(Icons.Rounded.Settings, "App settings") { menu = false; onSettings() }
             }
         }
     }
+}
+
+@Composable
+private fun MenuRow(icon: ImageVector, label: String, onClick: () -> Unit) {
+    DropdownMenuItem(
+        text = { Text(label, fontWeight = FontWeight.Medium) },
+        leadingIcon = { Icon(icon, null, tint = MaterialTheme.colorScheme.primary) },
+        onClick = onClick,
+        modifier = Modifier.padding(horizontal = 6.dp).clip(RoundedCornerShape(14.dp)),
+    )
 }
 
 @Composable
@@ -315,7 +332,9 @@ private fun SelectionHeader(count: Int, onClear: () -> Unit, onShare: () -> Unit
 private fun FloatingNav(tab: Tab, onTab: (Tab) -> Unit, modifier: Modifier = Modifier) {
     val cs = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(NAV_H / 2)
-    Row(
+    val itemW = (NAV_W - 12.dp) / 3
+    val slide by animateDpAsState(itemW * tab.ordinal, spring(dampingRatio = 0.8f, stiffness = 380f), label = "navslide")
+    Box(
         modifier
             .width(NAV_W)
             .height(NAV_H)
@@ -323,25 +342,32 @@ private fun FloatingNav(tab: Tab, onTab: (Tab) -> Unit, modifier: Modifier = Mod
             .clip(shape)
             .background(cs.surface.copy(alpha = 0.97f))
             .padding(6.dp),
-        horizontalArrangement = Arrangement.SpaceEvenly,
-        verticalAlignment = Alignment.CenterVertically,
     ) {
-        NavItem(Icons.Rounded.PhotoLibrary, "Photos", tab == Tab.PHOTOS, Modifier.weight(1f)) { onTab(Tab.PHOTOS) }
-        NavItem(Icons.Rounded.PhotoAlbum, "Albums", tab == Tab.ALBUMS, Modifier.weight(1f)) { onTab(Tab.ALBUMS) }
-        NavItem(Icons.Rounded.Videocam, "Videos", tab == Tab.VIDEOS, Modifier.weight(1f)) { onTab(Tab.VIDEOS) }
+        // Soft accent pill that slides to the active tab.
+        Box(
+            Modifier
+                .offset(x = slide)
+                .width(itemW)
+                .fillMaxHeight()
+                .clip(RoundedCornerShape(24.dp))
+                .background(cs.primary.copy(alpha = 0.18f))
+        )
+        Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+            NavItem(Icons.Rounded.PhotoLibrary, "Photos", tab == Tab.PHOTOS, Modifier.weight(1f)) { onTab(Tab.PHOTOS) }
+            NavItem(Icons.Rounded.PhotoAlbum, "Albums", tab == Tab.ALBUMS, Modifier.weight(1f)) { onTab(Tab.ALBUMS) }
+            NavItem(Icons.Rounded.Videocam, "Videos", tab == Tab.VIDEOS, Modifier.weight(1f)) { onTab(Tab.VIDEOS) }
+        }
     }
 }
 
 @Composable
 private fun NavItem(icon: ImageVector, label: String, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
-    val bg by animateColorAsState(if (selected) cs.primaryContainer else Color.Transparent, label = "navbg")
-    val fg = if (selected) cs.onPrimaryContainer else cs.onSurfaceVariant
+    val fg = if (selected) cs.primary else cs.onSurfaceVariant
     Column(
         modifier
             .fillMaxHeight()
             .clip(RoundedCornerShape(24.dp))
-            .background(bg)
             .clickable(onClick = onClick),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
