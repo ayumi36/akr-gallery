@@ -140,7 +140,7 @@ fun GalleryRoot(vm: GalleryVm = viewModel()) {
         }
     }
 
-    val list = remember(vm.items, vm.tab, vm.album) { vm.visible() }
+    val list = remember(vm.items, vm.tab, vm.album, vm.query) { vm.visible() }
 
     Box(Modifier.fillMaxSize()) {
         if (!hasAccess) {
