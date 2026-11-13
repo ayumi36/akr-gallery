@@ -13,11 +13,10 @@ import kotlinx.coroutines.withContext
 
 enum class Tab { PHOTOS, ALBUMS, VIDEOS }
 
-private fun matches(m: Media, s: String, days: HashMap<Long, String>): Boolean {
+private fun matches(m: Media, s: String, days: DayLabeler): Boolean {
     if (m.name.contains(s, ignoreCase = true) || m.bucket.contains(s, ignoreCase = true)) return true
     if ((if (m.isVideo) "video" else "photo").contains(s)) return true
-    // 15-min buckets never straddle local midnight, so one label per bucket is safe.
-    return days.getOrPut(m.dateMs / 900_000L) { dayLabel(m.dateMs).lowercase() }.contains(s)
+    return days.label(m.dateMs).contains(s, ignoreCase = true)
 }
 
 class GalleryVm(app: Application) : AndroidViewModel(app) {
@@ -42,7 +41,7 @@ class GalleryVm(app: Application) : AndroidViewModel(app) {
         }
         if (query.isBlank()) return base
         val s = query.trim().lowercase()
-        val days = HashMap<Long, String>()
+        val days = DayLabeler()
         return base.filter { matches(it, s, days) }
     }
 
@@ -62,8 +61,10 @@ class GalleryVm(app: Application) : AndroidViewModel(app) {
                 loaded = true
                 return@launch
             }
-            items = r
             loaded = true
+            // Every resume re-queries; an unchanged library must not rebuild the whole grid.
+            if (r == items) return@launch
+            items = r
             val ids = r.mapTo(HashSet()) { it.id }
             selected = selected.filter { it in ids }.toSet()
             val a = album
