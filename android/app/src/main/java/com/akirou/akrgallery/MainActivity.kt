@@ -1,6 +1,9 @@
 package com.akirou.akrgallery
 
 import android.app.Activity
+import android.app.RecoverableSecurityException
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
 import androidx.activity.ComponentActivity
@@ -30,6 +33,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -73,11 +77,42 @@ fun GalleryRoot(vm: GalleryVm = viewModel()) {
         hasAccess = hasMediaAccess(ctx)
         if (hasAccess) vm.refresh()
     }
+    // Android 10 only: items left to delete, one system approval per item.
+    var pending by remember { mutableStateOf<List<Uri>>(emptyList()) }
+    var retryTick by remember { mutableIntStateOf(0) }
     val deleteLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { r ->
         if (r.resultCode == Activity.RESULT_OK) {
-            vm.selected = emptySet()
+            if (Build.VERSION.SDK_INT < 30 && pending.isNotEmpty()) {
+                retryTick++
+            } else {
+                vm.selected = emptySet()
+                vm.refresh()
+            }
+        } else {
+            pending = emptyList()
             vm.refresh()
         }
+    }
+    fun legacyDelete(uris: List<Uri>) {
+        val rest = ArrayList(uris)
+        while (rest.isNotEmpty()) {
+            try {
+                ctx.contentResolver.delete(rest.first(), null, null)
+                rest.removeAt(0)
+            } catch (e: RecoverableSecurityException) {
+                pending = rest.toList()
+                deleteLauncher.launch(IntentSenderRequest.Builder(e.userAction.actionIntent.intentSender).build())
+                return
+            } catch (_: Exception) {
+                rest.removeAt(0)
+            }
+        }
+        pending = emptyList()
+        vm.selected = emptySet()
+        vm.refresh()
+    }
+    LaunchedEffect(retryTick) {
+        if (retryTick > 0 && pending.isNotEmpty()) legacyDelete(pending)
     }
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
@@ -94,9 +129,13 @@ fun GalleryRoot(vm: GalleryVm = viewModel()) {
 
     val requestDelete: (List<Media>) -> Unit = { ms ->
         if (ms.isNotEmpty()) {
-            runCatching {
-                val sender = MediaStore.createDeleteRequest(ctx.contentResolver, ms.map { it.uri }).intentSender
-                deleteLauncher.launch(IntentSenderRequest.Builder(sender).build())
+            if (Build.VERSION.SDK_INT >= 30) {
+                runCatching {
+                    val sender = MediaStore.createDeleteRequest(ctx.contentResolver, ms.map { it.uri }).intentSender
+                    deleteLauncher.launch(IntentSenderRequest.Builder(sender).build())
+                }
+            } else {
+                legacyDelete(ms.map { it.uri })
             }
         }
     }
