@@ -67,7 +67,7 @@ fun HeroOverlay(h: HeroAnim) {
             if (h.m.width > 0 && h.m.height > 0) h.m.width.toFloat() / h.m.height else 0f
         )
     }
-    val thumb = remember(h.m.id) { ThumbKey(h.m.uri, 320) }
+    val thumb = remember(h.m.id) { ThumbKey(h.m.uri, thumbPx(ctx)) }
     val full = remember(h.m.id) { ImageRequest.Builder(ctx).data(h.m.uri).size(2400).build() }
     val src = remember { MutableInteractionSource() }
 
