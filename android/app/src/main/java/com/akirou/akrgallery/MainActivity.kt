@@ -136,7 +136,7 @@ fun GalleryRoot(vm: GalleryVm = viewModel()) {
     BackHandler(enabled = vm.viewer == null && vm.selected.isNotEmpty()) { vm.selected = emptySet() }
     BackHandler(
         enabled = vm.viewer == null && vm.selected.isEmpty() && vm.tab == Tab.ALBUMS && vm.album != null
-    ) { vm.album = null }
+    ) { vm.closeAlbum() }
 
     val requestDelete: (List<Media>) -> Unit = { ms ->
         if (ms.isNotEmpty()) {
