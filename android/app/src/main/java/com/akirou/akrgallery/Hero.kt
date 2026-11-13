@@ -1,7 +1,6 @@
 package com.akirou.akrgallery
 
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -9,8 +8,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -28,8 +29,19 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import kotlin.math.roundToInt
 
-/** A photo flying between its grid tile ([from], screen px) and the full-screen viewer. */
-data class Hero(val m: Media, val from: Rect?)
+/**
+ * One photo flying between its grid tile ([from], screen px) and the full-screen viewer.
+ * Every flight owns its own [progress] (0 = on the tile, 1 = fitted full screen), so a closing
+ * flight and a new opening flight can run at the same time.
+ */
+@Stable
+class HeroAnim(val m: Media, from: Rect?) {
+    val progress = Animatable(0f)
+    var from by mutableStateOf(from)
+
+    /** True while flying open. Only an opening flight blocks touches, a closing one never does. */
+    var opening by mutableStateOf(true)
+}
 
 private fun fitSize(aspect: Float, sw: Float, sh: Float): Rect {
     if (aspect <= 0f) return Rect(0f, 0f, sw, sh)
@@ -45,50 +57,47 @@ private fun fitSize(aspect: Float, sw: Float, sh: Float): Rect {
     return Rect((sw - w) / 2f, (sh - h) / 2f, (sw + w) / 2f, (sh + h) / 2f)
 }
 
-/**
- * progress 0 = sitting on the grid tile, 1 = fitted full screen. The same composable plays
- * both the open (0 -> 1) and the close (1 -> 0) animation.
- */
 @Composable
-fun HeroOverlay(hero: Hero, progress: Animatable<Float, AnimationVector1D>) {
+fun HeroOverlay(h: HeroAnim) {
     val ctx = LocalContext.current
     // XXL corners at the tile, easing to square as the photo fills the screen.
     val radius = with(LocalDensity.current) { 32.dp.toPx() }
-    var aspect by remember(hero.m.id) {
+    var aspect by remember(h.m.id) {
         mutableFloatStateOf(
-            if (hero.m.width > 0 && hero.m.height > 0) hero.m.width.toFloat() / hero.m.height else 0f
+            if (h.m.width > 0 && h.m.height > 0) h.m.width.toFloat() / h.m.height else 0f
         )
     }
-    val thumb = remember(hero.m.id) { ThumbKey(hero.m.uri, 320) }
-    val full = remember(hero.m.id) { ImageRequest.Builder(ctx).data(hero.m.uri).size(2400).build() }
+    val thumb = remember(h.m.id) { ThumbKey(h.m.uri, 320) }
+    val full = remember(h.m.id) { ImageRequest.Builder(ctx).data(h.m.uri).size(2400).build() }
+    val src = remember { MutableInteractionSource() }
 
     Box(
         Modifier
             .fillMaxSize()
-            // Swallow touches while the transition runs.
-            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
+            // Swallow touches only while opening.
+            .then(if (h.opening) Modifier.clickable(interactionSource = src, indication = null) {} else Modifier)
     ) {
         Box(
             Modifier
                 .fillMaxSize()
-                .graphicsLayer { alpha = progress.value }
+                .graphicsLayer { alpha = h.progress.value }
                 .background(Color.Black)
         )
         Box(
             Modifier.layout { measurable, c ->
                 val sw = c.maxWidth.toFloat()
                 val sh = c.maxHeight.toFloat()
-                val from = hero.from ?: Rect(sw * 0.4f, sh * 0.4f, sw * 0.6f, sh * 0.6f)
+                val from = h.from ?: Rect(sw * 0.4f, sh * 0.4f, sw * 0.6f, sh * 0.6f)
                 val to = fitSize(aspect, sw, sh)
-                val t = progress.value
+                val t = h.progress.value
                 val w = lerp(from.width, to.width, t).roundToInt().coerceAtLeast(1)
-                val h = lerp(from.height, to.height, t).roundToInt().coerceAtLeast(1)
+                val hh = lerp(from.height, to.height, t).roundToInt().coerceAtLeast(1)
                 val x = lerp(from.left, to.left, t).roundToInt()
                 val y = lerp(from.top, to.top, t).roundToInt()
-                val p = measurable.measure(Constraints.fixed(w, h))
+                val p = measurable.measure(Constraints.fixed(w, hh))
                 layout(c.maxWidth, c.maxHeight) { p.place(x, y) }
             }.graphicsLayer {
-                shape = RoundedCornerShape(lerp(radius, 0f, progress.value))
+                shape = RoundedCornerShape(lerp(radius, 0f, h.progress.value))
                 clip = true
             }
         ) {
