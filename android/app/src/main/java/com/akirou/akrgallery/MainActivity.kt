@@ -1,0 +1,169 @@
+package com.akirou.akrgallery
+
+import android.app.Activity
+import android.os.Bundle
+import android.provider.MediaStore
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.viewmodel.compose.viewModel
+import coil.Coil
+import coil.ImageLoader
+import coil.decode.VideoFrameDecoder
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        Coil.setImageLoader(
+            ImageLoader.Builder(this)
+                .components { add(VideoFrameDecoder.Factory()) }
+                .crossfade(true)
+                .build()
+        )
+        enableEdgeToEdge()
+        setContent { GalleryTheme { GalleryRoot() } }
+    }
+}
+
+@Composable
+fun GalleryRoot(vm: GalleryVm = viewModel()) {
+    val ctx = LocalContext.current
+    val perms = remember { mediaPermissions() }
+    var hasAccess by remember { mutableStateOf(hasMediaAccess(ctx)) }
+    var asked by remember { mutableStateOf(false) }
+
+    val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        asked = true
+        hasAccess = hasMediaAccess(ctx)
+        if (hasAccess) vm.refresh()
+    }
+    val deleteLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { r ->
+        if (r.resultCode == Activity.RESULT_OK) {
+            vm.selected = emptySet()
+            vm.refresh()
+        }
+    }
+
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        hasAccess = hasMediaAccess(ctx)
+        if (hasAccess) vm.refresh()
+    }
+    LaunchedEffect(Unit) { if (!hasAccess) permLauncher.launch(perms) }
+
+    BackHandler(enabled = vm.viewer != null) { vm.viewer = null }
+    BackHandler(enabled = vm.viewer == null && vm.selected.isNotEmpty()) { vm.selected = emptySet() }
+    BackHandler(
+        enabled = vm.viewer == null && vm.selected.isEmpty() && vm.tab == Tab.ALBUMS && vm.album != null
+    ) { vm.album = null }
+
+    val requestDelete: (List<Media>) -> Unit = { ms ->
+        if (ms.isNotEmpty()) {
+            runCatching {
+                val sender = MediaStore.createDeleteRequest(ctx.contentResolver, ms.map { it.uri }).intentSender
+                deleteLauncher.launch(IntentSenderRequest.Builder(sender).build())
+            }
+        }
+    }
+
+    val list = remember(vm.items, vm.tab, vm.album) { vm.visible() }
+
+    Box(Modifier.fillMaxSize()) {
+        if (!hasAccess) {
+            PermissionScreen(
+                asked = asked,
+                onAllow = { permLauncher.launch(perms) },
+                onSettings = { openAppSettings(ctx) },
+            )
+        } else {
+            Shell(vm = vm, list = list, onDelete = requestDelete)
+            val vi = vm.viewer
+            if (vi != null && list.isNotEmpty()) {
+                Viewer(
+                    list = list,
+                    start = vi,
+                    onClose = { vm.viewer = null },
+                    onShare = { shareMedia(ctx, listOf(it)) },
+                    onDelete = { requestDelete(listOf(it)) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PermissionScreen(asked: Boolean, onAllow: () -> Unit, onSettings: () -> Unit) {
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .padding(32.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(
+            Modifier
+                .size(88.dp)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.primaryContainer),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                Icons.Rounded.PhotoLibrary, null,
+                Modifier.size(42.dp),
+                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+            )
+        }
+        Spacer(Modifier.height(24.dp))
+        Text(
+            "Photos & videos access",
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onBackground,
+        )
+        Spacer(Modifier.height(8.dp))
+        Text(
+            "Gallery needs access to show your photos and videos. Nothing leaves your phone.",
+            textAlign = TextAlign.Center,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(24.dp))
+        Button(onClick = onAllow) { Text("Allow access") }
+        if (asked) TextButton(onClick = onSettings) { Text("Open settings") }
+    }
+}
