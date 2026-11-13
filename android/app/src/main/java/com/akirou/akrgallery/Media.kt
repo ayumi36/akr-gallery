@@ -104,15 +104,37 @@ private val DAY_FMT = DateTimeFormatter.ofPattern("EEE, d MMM")
 private val DAY_YEAR_FMT = DateTimeFormatter.ofPattern("d MMM yyyy")
 private val FULL_FMT = DateTimeFormatter.ofPattern("d MMM yyyy · h:mm a")
 
+private fun labelOf(d: LocalDate, today: LocalDate): String = when {
+    d == today -> "Today"
+    d == today.minusDays(1) -> "Yesterday"
+    d.year == today.year -> d.format(DAY_FMT)
+    else -> d.format(DAY_YEAR_FMT)
+}
+
 fun dayLabel(ms: Long): String {
     val zone = ZoneId.systemDefault()
-    val d = Instant.ofEpochMilli(ms).atZone(zone).toLocalDate()
-    val today = LocalDate.now(zone)
-    return when {
-        d == today -> "Today"
-        d == today.minusDays(1) -> "Yesterday"
-        d.year == today.year -> d.format(DAY_FMT)
-        else -> d.format(DAY_YEAR_FMT)
+    return labelOf(Instant.ofEpochMilli(ms).atZone(zone).toLocalDate(), LocalDate.now(zone))
+}
+
+/**
+ * Day labels for a run of timestamps. Remembers the current day's [lo, hi) range, so the common
+ * case (same day as the previous item) is two comparisons, with no date objects or formatting.
+ * Used for the grid headers and for search over the whole library.
+ */
+class DayLabeler {
+    private val zone = ZoneId.systemDefault()
+    private val today = LocalDate.now(zone)
+    private var lo = 0L
+    private var hi = 0L
+    private var label = ""
+
+    fun label(ms: Long): String {
+        if (ms >= lo && ms < hi) return label
+        val d = Instant.ofEpochMilli(ms).atZone(zone).toLocalDate()
+        lo = d.atStartOfDay(zone).toInstant().toEpochMilli()
+        hi = d.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+        label = labelOf(d, today)
+        return label
     }
 }
 
