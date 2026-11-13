@@ -1,7 +1,6 @@
 package com.akirou.akrgallery
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -85,22 +84,10 @@ fun Viewer(
     var info by remember { mutableStateOf(false) }
     LightSystemBarIcons()
     LaunchedEffect(pager.currentPage) { onPage(pager.currentPage) }
-    val enter = remember { Animatable(0f) }
-    LaunchedEffect(Unit) { enter.animateTo(1f, tween(220)) }
 
     val cur = list.getOrNull(pager.currentPage)
 
-    Box(
-        Modifier
-            .fillMaxSize()
-            .graphicsLayer {
-                alpha = enter.value
-                val s = 0.94f + 0.06f * enter.value
-                scaleX = s
-                scaleY = s
-            }
-            .background(Color.Black)
-    ) {
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
         HorizontalPager(
             state = pager,
             modifier = Modifier.fillMaxSize(),
