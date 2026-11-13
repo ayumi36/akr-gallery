@@ -73,6 +73,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusManager
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -217,6 +218,11 @@ private fun SearchHeader(
     Row(
         Modifier
             .fillMaxWidth()
+            .background(
+                Brush.verticalGradient(
+                    listOf(Color.Black.copy(alpha = 0.04f), Color.Black.copy(alpha = 0f))
+                )
+            )
             .statusBarsPadding()
             .height(HEADER_H)
             .padding(horizontal = 12.dp),
