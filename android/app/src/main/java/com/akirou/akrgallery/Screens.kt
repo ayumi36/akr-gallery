@@ -7,7 +7,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -44,8 +43,10 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Gif
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PhotoAlbum
 import androidx.compose.material.icons.rounded.PhotoLibrary
@@ -90,11 +91,6 @@ import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
-import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.HazeStyle
-import dev.chrisbanes.haze.HazeTint
-import dev.chrisbanes.haze.haze
-import dev.chrisbanes.haze.hazeChild
 
 private val HEADER_H = 68.dp
 private val NAV_H = 60.dp
@@ -123,14 +119,22 @@ fun Shell(
 ) {
     val ctx = LocalContext.current
     val focus = LocalFocusManager.current
-    val hazeState = remember { HazeState() }
     val albums = remember(vm.items) { albumsOf(vm.items) }
+    val layout = remember(vm.items, albums) { albumsLayout(vm.items, albums) }
     val q = vm.query.trim()
     val shownAlbums = remember(albums, q) {
         if (q.isEmpty()) albums else albums.filter { it.name.contains(q, ignoreCase = true) }
     }
     val selecting = vm.selected.isNotEmpty()
-    val openAlbum = if (vm.tab == Tab.ALBUMS) albums.firstOrNull { it.id == vm.album } else null
+    val openName: String? = if (vm.tab != Tab.ALBUMS) null else when (val id = vm.album) {
+        null -> null
+        ALBUM_ALL -> "All"
+        ALBUM_VIDEOS -> "Videos"
+        ALBUM_GIFS -> "GIF"
+        ALBUM_OTHERS -> "Others"
+        else -> albums.firstOrNull { it.id == id }?.name
+    }
+    val inOthers = vm.tab == Tab.ALBUMS && vm.album == ALBUM_OTHERS
 
     LaunchedEffect(vm.tab, vm.album) { gridState.scrollToItem(0) }
 
@@ -143,26 +147,40 @@ fun Shell(
     val bottomPad = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() +
         NAV_GAP + NAV_H + NAV_GAP
 
+    val albumPad = PaddingValues(start = 16.dp, end = 16.dp, top = topPad + 8.dp, bottom = bottomPad)
+
     val placeholder = when {
-        openAlbum != null -> "Search in ${openAlbum.name}"
+        openName != null -> "Search in $openName"
         vm.tab == Tab.ALBUMS -> "Search albums"
         vm.tab == Tab.VIDEOS -> "Search videos"
         else -> "Search photos"
     }
 
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-        // Everything the glass nav blurs lives inside this box.
-        Box(Modifier.fillMaxSize().haze(hazeState).background(MaterialTheme.colorScheme.background)) {
+        Box(Modifier.fillMaxSize()) {
             when {
                 !vm.loaded -> CircularProgressIndicator(Modifier.align(Alignment.Center))
                 vm.items.isEmpty() -> EmptyState("No photos or videos yet")
-                vm.tab == Tab.ALBUMS && openAlbum == null ->
-                    if (shownAlbums.isEmpty()) EmptyState("No albums match")
-                    else AlbumGrid(
-                        albums = shownAlbums,
+                inOthers -> AlbumGrid(
+                    albums = layout.others,
+                    state = gridState,
+                    padding = albumPad,
+                    onOpen = { vm.openAlbum(it, fromOthers = true) },
+                )
+                vm.tab == Tab.ALBUMS && openName == null ->
+                    if (q.isNotEmpty()) {
+                        if (shownAlbums.isEmpty()) EmptyState("No albums match")
+                        else AlbumGrid(
+                            albums = shownAlbums,
+                            state = gridState,
+                            padding = albumPad,
+                            onOpen = { vm.openAlbum(it) },
+                        )
+                    } else AlbumsHome(
+                        layout = layout,
                         state = gridState,
-                        padding = PaddingValues(start = 16.dp, end = 16.dp, top = topPad + 8.dp, bottom = bottomPad),
-                        onOpen = { vm.album = it.id },
+                        padding = albumPad,
+                        onOpen = { vm.openAlbum(it) },
                     )
                 list.isEmpty() -> EmptyState(if (q.isNotEmpty()) "No results for “$q”" else "Nothing here yet")
                 else -> MediaGrid(
@@ -189,9 +207,9 @@ fun Shell(
                     query = vm.query,
                     onQuery = { vm.query = it },
                     placeholder = placeholder,
-                    showBack = openAlbum != null,
+                    showBack = openName != null,
                     focus = focus,
-                    onBack = { vm.album = null },
+                    onBack = { vm.closeAlbum() },
                     onSelectAll = { vm.selected = list.map { it.id }.toSet() },
                     onRefresh = { vm.refresh() },
                     onSettings = { openAppSettings(ctx) },
@@ -201,7 +219,6 @@ fun Shell(
 
         FloatingNav(
             tab = vm.tab,
-            hazeState = hazeState,
             onTab = { t ->
                 vm.tab = t
                 vm.album = null
@@ -364,32 +381,18 @@ private fun SelectionHeader(count: Int, onClear: () -> Unit, onShare: () -> Unit
 
 /** 300 x 60 floating pill, 3 items. */
 @Composable
-private fun FloatingNav(tab: Tab, hazeState: HazeState, onTab: (Tab) -> Unit, modifier: Modifier = Modifier) {
+private fun FloatingNav(tab: Tab, onTab: (Tab) -> Unit, modifier: Modifier = Modifier) {
     val cs = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(NAV_H / 2)
-    val dark = isSystemInDarkTheme()
-    // Liquid glass: blurred backdrop + light tint + bright specular rim.
-    val glass = remember(dark) {
-        HazeStyle(
-            tint = HazeTint(Color.White.copy(alpha = if (dark) 0.10f else 0.32f)),
-            blurRadius = 24.dp,
-            noiseFactor = 0.04f,
-        )
-    }
-    val rim = Brush.linearGradient(
-        listOf(Color.White.copy(alpha = 0.9f), Color.White.copy(alpha = 0.08f), Color.White.copy(alpha = 0.55f))
-    )
     val itemW = (NAV_W - 12.dp) / 3
     val slide by animateDpAsState(itemW * tab.ordinal, spring(dampingRatio = 0.8f, stiffness = 380f), label = "navslide")
     Box(
         modifier
             .width(NAV_W)
             .height(NAV_H)
-            .shadow(14.dp, shape, ambientColor = Color.Black.copy(alpha = 0.10f), spotColor = Color.Black.copy(alpha = 0.18f))
+            .shadow(14.dp, shape, ambientColor = cs.primary.copy(alpha = 0.3f), spotColor = cs.primary.copy(alpha = 0.4f))
             .clip(shape)
-            .hazeChild(state = hazeState, shape = shape, style = glass)
-            .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.28f), Color.White.copy(alpha = 0.04f))))
-            .border(1.dp, rim, shape)
+            .background(cs.surface)
             .padding(6.dp),
     ) {
         // Soft accent pill that slides to the active tab.
@@ -399,9 +402,7 @@ private fun FloatingNav(tab: Tab, hazeState: HazeState, onTab: (Tab) -> Unit, mo
                 .width(itemW)
                 .fillMaxHeight()
                 .clip(RoundedCornerShape(24.dp))
-                .background(cs.primary.copy(alpha = 0.9f))
-                .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.30f), Color.Transparent)))
-                .border(1.dp, Color.White.copy(alpha = 0.45f), RoundedCornerShape(24.dp))
+                .background(cs.primary)
         )
         Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
             NavItem(Icons.Rounded.PhotoLibrary, "Photos", tab == Tab.PHOTOS, Modifier.weight(1f)) { onTab(Tab.PHOTOS) }
@@ -581,49 +582,210 @@ private fun Thumb(
     }
 }
 
+/** Oppo-style Albums page: pinned albums, "More albums", an Others bucket, then media types. */
+private class AlbumsLayout(
+    val pinned: List<Album>,
+    val more: List<Album>,
+    val others: List<Album>,
+    val gifs: Int,
+)
+
+private const val MORE_MAX = 6
+
+private fun albumsLayout(items: List<Media>, albums: List<Album>): AlbumsLayout {
+    val pinned = ArrayList<Album>()
+    items.firstOrNull()?.let { pinned += Album(ALBUM_ALL, "All", it, items.size) }
+    albums.firstOrNull { it.name.equals("Camera", ignoreCase = true) }?.let { pinned += it }
+    val vids = items.filter { it.isVideo }
+    vids.firstOrNull()?.let { pinned += Album(ALBUM_VIDEOS, "Videos", it, vids.size) }
+    albums.firstOrNull { it.name.equals("Screenshots", ignoreCase = true) }?.let { pinned += it }
+    val rest = albums.filter { a -> pinned.none { it.id == a.id } }
+    var more = rest.take(MORE_MAX)
+    val others = rest.drop(MORE_MAX)
+    // A lone leftover album is shown directly instead of an Others bucket.
+    if (others.size == 1) return AlbumsLayout(pinned, more + others, emptyList(), items.count { it.mime == "image/gif" })
+    return AlbumsLayout(pinned, more, others, items.count { it.mime == "image/gif" })
+}
+
+@Composable
+private fun AlbumsHome(
+    layout: AlbumsLayout,
+    state: LazyGridState,
+    padding: PaddingValues,
+    onOpen: (Long) -> Unit,
+) {
+    val full = { _: Any -> GridItemSpan(3) }
+    LazyVerticalGrid(
+        columns = GridCells.Fixed(3),
+        state = state,
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = padding,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        items(layout.pinned, key = { "p:${it.id}" }) { a -> AlbumTile(a, onOpen) }
+        if (layout.more.isNotEmpty() || layout.others.isNotEmpty()) {
+            item(key = "more-h", span = { GridItemSpan(maxLineSpan) }) { SectionTitle("More albums") }
+        }
+        items(layout.more, key = { "a:${it.id}" }) { a -> AlbumTile(a, onOpen) }
+        if (layout.others.isNotEmpty()) {
+            item(key = "others") { OthersTile(layout.others) { onOpen(ALBUM_OTHERS) } }
+        }
+        if (layout.gifs > 0) {
+            item(key = "types-h", span = { GridItemSpan(maxLineSpan) }) { SectionTitle("Media types") }
+            item(key = "type-gif", span = { GridItemSpan(maxLineSpan) }) {
+                TypeRow(Icons.Rounded.Gif, "GIF", layout.gifs) { onOpen(ALBUM_GIFS) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SectionTitle(text: String) {
+    Text(
+        text,
+        Modifier.padding(start = 4.dp, top = 12.dp),
+        style = MaterialTheme.typography.titleMedium,
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.onBackground,
+    )
+}
+
+@Composable
+private fun AlbumTile(a: Album, onOpen: (Long) -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(22.dp)
+    Column(Modifier.clip(shape).clickable { onOpen(a.id) }) {
+        AsyncImage(
+            model = remember(a.cover.id) { ThumbKey(a.cover.uri, 512) },
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(1f)
+                .clip(shape)
+                .background(cs.surfaceVariant)
+                .border(1.dp, cs.outlineVariant, shape),
+        )
+        Text(
+            a.name,
+            Modifier.padding(start = 2.dp, top = 8.dp),
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            color = cs.onBackground,
+        )
+        Text(
+            "${a.count}",
+            Modifier.padding(start = 2.dp),
+            style = MaterialTheme.typography.bodySmall,
+            color = cs.onSurfaceVariant,
+        )
+    }
+}
+
+/** 2x2 collage of the small albums, "+N" on the last cell, names listed underneath. */
+@Composable
+private fun OthersTile(others: List<Album>, onOpen: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(22.dp)
+    val extra = others.drop(3).sumOf { it.count }
+    Column(Modifier.clip(shape).clickable(onClick = onOpen)) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .aspectRatio(1f)
+                .clip(shape)
+                .background(cs.surfaceContainerHigh)
+                .border(1.dp, cs.outlineVariant, shape)
+                .padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            for (r in 0..1) {
+                Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for (c in 0..1) {
+                        val a = others.getOrNull(r * 2 + c)
+                        Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(12.dp))) {
+                            if (a != null) {
+                                AsyncImage(
+                                    model = remember(a.cover.id) { ThumbKey(a.cover.uri, 256) },
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                                if (r == 1 && c == 1 && others.size > 4) {
+                                    Box(
+                                        Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f)),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text("+$extra", color = Color.White, fontWeight = FontWeight.Medium, fontSize = 13.sp, maxLines = 1)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Text(
+            "Others",
+            Modifier.padding(start = 2.dp, top = 8.dp),
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.Medium,
+            color = cs.onBackground,
+        )
+        Text(
+            others.joinToString(", ") { it.name },
+            Modifier.padding(start = 2.dp),
+            style = MaterialTheme.typography.bodySmall,
+            color = cs.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun TypeRow(icon: ImageVector, label: String, count: Int, onClick: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(22.dp))
+            .background(cs.surface)
+            .clickable(onClick = onClick)
+            .height(64.dp)
+            .padding(horizontal = 20.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, null, Modifier.size(28.dp), tint = cs.onSurface)
+        Text(
+            label,
+            Modifier.weight(1f).padding(start = 20.dp),
+            style = MaterialTheme.typography.titleMedium,
+            color = cs.onSurface,
+        )
+        Text("$count", color = cs.onSurfaceVariant)
+        Icon(Icons.Rounded.ChevronRight, null, Modifier.padding(start = 6.dp), tint = cs.outline)
+    }
+}
+
 @Composable
 private fun AlbumGrid(
     albums: List<Album>,
     state: LazyGridState,
     padding: PaddingValues,
-    onOpen: (Album) -> Unit,
+    onOpen: (Long) -> Unit,
 ) {
     LazyVerticalGrid(
-        columns = GridCells.Fixed(2),
+        columns = GridCells.Fixed(3),
         state = state,
         modifier = Modifier.fillMaxSize(),
         contentPadding = padding,
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
-        verticalArrangement = Arrangement.spacedBy(18.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        items(albums, key = { it.id }) { a ->
-            Column(Modifier.clip(RoundedCornerShape(18.dp)).clickable { onOpen(a) }) {
-                AsyncImage(
-                    model = remember(a.cover.id) { ThumbKey(a.cover.uri, 512) },
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(1f)
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant),
-                )
-                Text(
-                    a.name,
-                    Modifier.padding(start = 4.dp, top = 8.dp),
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    color = MaterialTheme.colorScheme.onBackground,
-                )
-                Text(
-                    "${a.count}",
-                    Modifier.padding(start = 4.dp),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
+        items(albums, key = { it.id }) { a -> AlbumTile(a, onOpen) }
     }
 }
