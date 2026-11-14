@@ -154,6 +154,21 @@ fun GalleryRoot(vm: GalleryVm = viewModel()) {
         }
     }
 
+    val favLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
+        vm.refresh()
+    }
+    // Android 11+: flips the system Favorites flag (the system asks for approval). Older: in-app list.
+    val toggleFav: (Media) -> Unit = { m ->
+        if (Build.VERSION.SDK_INT >= 30) {
+            runCatching {
+                val sender = MediaStore.createFavoriteRequest(ctx.contentResolver, listOf(m.uri), !m.favorite).intentSender
+                favLauncher.launch(IntentSenderRequest.Builder(sender).build())
+            }
+        } else {
+            vm.toggleFav(m.id)
+        }
+    }
+
     val list = remember(
         vm.items, vm.tab, vm.album, vm.query,
         // Un-favoriting must not pull the photo out from under an open viewer.
@@ -242,9 +257,9 @@ fun GalleryRoot(vm: GalleryVm = viewModel()) {
                         onPage = { vm.viewer = it },
                         onShare = { shareMedia(ctx, listOf(it)) },
                         onDelete = { requestDelete(listOf(it)) },
-                        favs = vm.favs,
+                        isFav = vm::isFav,
                         albums = albums,
-                        onFav = { vm.toggleFav(it.id) },
+                        onFav = toggleFav,
                         onAdd = addToAlbum,
                     )
                 }
