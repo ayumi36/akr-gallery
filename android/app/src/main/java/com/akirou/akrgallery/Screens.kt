@@ -46,6 +46,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
@@ -171,7 +172,7 @@ fun Shell(
     val placeholder = when {
         openName != null -> "Search in $openName"
         vm.tab == Tab.ALBUMS -> "Search albums"
-        vm.tab == Tab.VIDEOS -> "Search videos"
+        vm.tab == Tab.FAVORITES -> "Search favorites"
         else -> "Search photos"
     }
 
@@ -229,7 +230,13 @@ fun Shell(
                         padding = albumPad,
                         onOpen = { vm.openAlbum(it) },
                     )
-                list.isEmpty() -> EmptyState(if (q.isNotEmpty()) "No results for “$q”" else "Nothing here yet")
+                list.isEmpty() -> EmptyState(
+                    when {
+                        q.isNotEmpty() -> "No results for “$q”"
+                        vm.tab == Tab.FAVORITES -> "No favorites yet"
+                        else -> "Nothing here yet"
+                    }
+                )
                 else -> MediaGrid(
                     list = list,
                     selected = vm.selected,
@@ -450,7 +457,7 @@ private fun FloatingNav(tab: Tab, onTab: (Tab) -> Unit, modifier: Modifier = Mod
         Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
             NavItem(Icons.Rounded.PhotoLibrary, "Photos", tab == Tab.PHOTOS, Modifier.weight(1f)) { onTab(Tab.PHOTOS) }
             NavItem(Icons.Rounded.PhotoAlbum, "Albums", tab == Tab.ALBUMS, Modifier.weight(1f)) { onTab(Tab.ALBUMS) }
-            NavItem(Icons.Rounded.Videocam, "Videos", tab == Tab.VIDEOS, Modifier.weight(1f)) { onTab(Tab.VIDEOS) }
+            NavItem(Icons.Rounded.Favorite, "Favorites", tab == Tab.FAVORITES, Modifier.weight(1f)) { onTab(Tab.FAVORITES) }
         }
     }
 }
