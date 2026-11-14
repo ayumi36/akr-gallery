@@ -5,6 +5,7 @@ import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -19,20 +20,32 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -50,10 +63,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
@@ -61,6 +76,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
@@ -77,11 +93,16 @@ fun Viewer(
     onPage: (Int) -> Unit,
     onShare: (Media) -> Unit,
     onDelete: (Media) -> Unit,
+    favs: Set<Long>,
+    albums: List<Album>,
+    onFav: (Media) -> Unit,
+    onAdd: (Media, Album?, String?) -> Unit,
 ) {
     val ctx = LocalContext.current
     val pager = rememberPagerState(initialPage = start.coerceIn(0, (list.size - 1).coerceAtLeast(0))) { list.size }
     var chrome by remember { mutableStateOf(true) }
     var info by remember { mutableStateOf(false) }
+    var addDialog by remember { mutableStateOf(false) }
     LightSystemBarIcons()
     LaunchedEffect(pager.currentPage) { onPage(pager.currentPage) }
 
@@ -119,12 +140,14 @@ fun Viewer(
             ) {
                 IconButton(onClose) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = Color.White) }
                 if (cur != null) {
-                    Column(Modifier.padding(start = 4.dp)) {
+                    Column(Modifier.padding(start = 4.dp, end = 12.dp).weight(1f)) {
                         Text(
-                            fullDate(cur.dateMs),
+                            cur.name,
                             color = Color.White,
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                         Text(
                             "${pager.currentPage + 1} / ${list.size}",
@@ -142,19 +165,34 @@ fun Viewer(
             enter = fadeIn(),
             exit = fadeOut(),
         ) {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.6f))))
-                    .navigationBarsPadding()
-                    .padding(horizontal = 24.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly,
+            Box(
+                Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 16.dp),
+                contentAlignment = Alignment.Center,
             ) {
-                IconButton({ cur?.let(onShare) }) { Icon(Icons.Rounded.Share, "Share", tint = Color.White) }
-                IconButton({ info = true }) { Icon(Icons.Rounded.Info, "Details", tint = Color.White) }
-                IconButton({ cur?.let(onDelete) }) { Icon(Icons.Rounded.Delete, "Delete", tint = Color.White) }
+                ToolPill(
+                    isFav = cur != null && cur.id in favs,
+                    canSetAs = cur != null && !cur.isVideo,
+                    onShare = { cur?.let(onShare) },
+                    onFav = { cur?.let(onFav) },
+                    onAdd = { addDialog = true },
+                    onDelete = { cur?.let(onDelete) },
+                    onInfo = { info = true },
+                    onOpenWith = { cur?.let { openWith(ctx, it) } },
+                    onSetAs = { cur?.let { setAs(ctx, it) } },
+                )
             }
         }
+    }
+
+    if (addDialog && cur != null) {
+        AddToAlbumDialog(
+            albums = albums.filter { it.id != cur.bucketId },
+            onDismiss = { addDialog = false },
+            onPick = { album, name ->
+                addDialog = false
+                onAdd(cur, album, name)
+            },
+        )
     }
 
     if (info && cur != null) {
@@ -174,6 +212,119 @@ fun Viewer(
                 }
             },
         )
+    }
+}
+
+/** Five icon-only tools in the same white pill as the main nav. */
+@Composable
+private fun ToolPill(
+    isFav: Boolean,
+    canSetAs: Boolean,
+    onShare: () -> Unit,
+    onFav: () -> Unit,
+    onAdd: () -> Unit,
+    onDelete: () -> Unit,
+    onInfo: () -> Unit,
+    onOpenWith: () -> Unit,
+    onSetAs: () -> Unit,
+) {
+    val cs = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(30.dp)
+    var menu by remember { mutableStateOf(false) }
+    Row(
+        Modifier
+            .padding(horizontal = 20.dp)
+            .widthIn(max = 380.dp)
+            .fillMaxWidth()
+            .height(60.dp)
+            .shadow(14.dp, shape, ambientColor = cs.primary.copy(alpha = 0.3f), spotColor = cs.primary.copy(alpha = 0.4f))
+            .clip(shape)
+            .background(cs.surface)
+            .padding(horizontal = 6.dp),
+        horizontalArrangement = Arrangement.SpaceEvenly,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        PillIcon(Icons.Rounded.Share, "Share", cs.onSurfaceVariant, onShare)
+        PillIcon(
+            if (isFav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+            "Favorite",
+            if (isFav) cs.primary else cs.onSurfaceVariant,
+            onFav,
+        )
+        PillIcon(Icons.Rounded.Add, "Add to album", cs.onSurfaceVariant, onAdd)
+        PillIcon(Icons.Rounded.Delete, "Delete", cs.onSurfaceVariant, onDelete)
+        Box {
+            PillIcon(Icons.Rounded.MoreVert, "More", cs.onSurfaceVariant) { menu = true }
+            DropdownMenu(
+                expanded = menu,
+                onDismissRequest = { menu = false },
+                shape = RoundedCornerShape(22.dp),
+                containerColor = cs.surface,
+                tonalElevation = 0.dp,
+                shadowElevation = 12.dp,
+                border = BorderStroke(1.dp, cs.outlineVariant),
+            ) {
+                DropdownMenuItem(text = { Text("Details") }, onClick = { menu = false; onInfo() })
+                if (canSetAs) DropdownMenuItem(text = { Text("Set as") }, onClick = { menu = false; onSetAs() })
+                DropdownMenuItem(text = { Text("Open with") }, onClick = { menu = false; onOpenWith() })
+            }
+        }
+    }
+}
+
+@Composable
+private fun PillIcon(icon: ImageVector, desc: String, tint: Color, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .size(48.dp)
+            .clip(CircleShape)
+            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, desc, Modifier.size(26.dp), tint = tint)
+    }
+}
+
+/** Pick an album to copy the photo into, or start a new one. */
+@Composable
+private fun AddToAlbumDialog(albums: List<Album>, onDismiss: () -> Unit, onPick: (Album?, String?) -> Unit) {
+    var creating by remember { mutableStateOf(false) }
+    var name by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (creating) "New album" else "Add to album") },
+        confirmButton = {
+            if (creating) TextButton({ onPick(null, name) }, enabled = name.isNotBlank()) { Text("Create") }
+        },
+        dismissButton = {
+            TextButton({ if (creating) creating = false else onDismiss() }) { Text(if (creating) "Back" else "Cancel") }
+        },
+        text = {
+            if (creating) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    singleLine = true,
+                    label = { Text("Album name") },
+                )
+            } else {
+                LazyColumn {
+                    item(key = "new") { AlbumRow("+  New album", null) { creating = true } }
+                    items(albums, key = { it.id }) { a -> AlbumRow(a.name, a.count) { onPick(a, null) } }
+                }
+            }
+        },
+    )
+}
+
+@Composable
+private fun AlbumRow(label: String, count: Int?, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick).padding(horizontal = 8.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
+        if (count != null) Text("$count", color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
