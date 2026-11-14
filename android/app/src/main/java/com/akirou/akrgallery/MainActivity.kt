@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -20,7 +21,9 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.graphics.graphicsLayer
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -151,11 +154,27 @@ fun GalleryRoot(vm: GalleryVm = viewModel()) {
         }
     }
 
-    val list = remember(vm.items, vm.tab, vm.album, vm.query) { vm.visible() }
+    val list = remember(
+        vm.items, vm.tab, vm.album, vm.query,
+        // Un-favoriting must not pull the photo out from under an open viewer.
+        if (vm.tab == Tab.FAVORITES && vm.viewer == null) vm.favs else null,
+    ) { vm.visible() }
+    val albums = remember(vm.items) { albumsOf(vm.items) }
 
     // Grow-from-tile open / shrink-back-to-tile close.
     val gridState = rememberLazyGridState()
     val scope = rememberCoroutineScope()
+    val addToAlbum: (Media, Album?, String?) -> Unit = { m, a, n ->
+        scope.launch {
+            val ok = withContext(Dispatchers.IO) { copyToAlbum(ctx, m, a, n) }
+            Toast.makeText(
+                ctx,
+                if (ok) "Added to ${a?.name ?: n}" else "Couldn't add to that album",
+                Toast.LENGTH_SHORT,
+            ).show()
+            if (ok) vm.refresh()
+        }
+    }
     val heroes = remember { mutableStateListOf<HeroAnim>() }
     var closing by remember { mutableStateOf(false) }
     // Critically damped spring: keeps its velocity when interrupted, so it can be re-targeted.
@@ -223,6 +242,10 @@ fun GalleryRoot(vm: GalleryVm = viewModel()) {
                         onPage = { vm.viewer = it },
                         onShare = { shareMedia(ctx, listOf(it)) },
                         onDelete = { requestDelete(listOf(it)) },
+                        favs = vm.favs,
+                        albums = albums,
+                        onFav = { vm.toggleFav(it.id) },
+                        onAdd = addToAlbum,
                     )
                 }
             }
