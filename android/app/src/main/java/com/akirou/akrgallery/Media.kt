@@ -3,6 +3,7 @@ package com.akirou.akrgallery
 import android.content.ContentUris
 import android.content.Context
 import android.net.Uri
+import android.os.Build
 import android.provider.MediaStore
 import android.provider.MediaStore.Files.FileColumns
 import android.provider.MediaStore.MediaColumns
@@ -24,6 +25,8 @@ data class Media(
     val height: Int,
     val size: Long,
     val name: String,
+    /** The system's own Favorites flag (Android 11+). */
+    val favorite: Boolean = false,
 )
 
 data class Album(val id: Long, val name: String, val cover: Media, val count: Int)
@@ -32,7 +35,7 @@ object MediaRepo {
     /** All images + videos on the device, newest first. Call off the main thread. */
     fun load(ctx: Context): List<Media> {
         val files = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL)
-        val proj = arrayOf(
+        val proj = listOfNotNull(
             FileColumns._ID,
             FileColumns.MEDIA_TYPE,
             FileColumns.DISPLAY_NAME,
@@ -45,7 +48,8 @@ object MediaRepo {
             MediaColumns.DURATION,
             MediaColumns.BUCKET_ID,
             MediaColumns.BUCKET_DISPLAY_NAME,
-        )
+            if (Build.VERSION.SDK_INT >= 30) MediaColumns.IS_FAVORITE else null,
+        ).toTypedArray()
         val sel = "${FileColumns.MEDIA_TYPE} IN (${FileColumns.MEDIA_TYPE_IMAGE},${FileColumns.MEDIA_TYPE_VIDEO})"
         val out = ArrayList<Media>()
         ctx.contentResolver.query(files, proj, sel, null, null)?.use { c ->
@@ -61,6 +65,7 @@ object MediaRepo {
             val iDur = c.getColumnIndexOrThrow(MediaColumns.DURATION)
             val iBid = c.getColumnIndexOrThrow(MediaColumns.BUCKET_ID)
             val iBname = c.getColumnIndexOrThrow(MediaColumns.BUCKET_DISPLAY_NAME)
+            val iFav = if (Build.VERSION.SDK_INT >= 30) c.getColumnIndexOrThrow(MediaColumns.IS_FAVORITE) else -1
             while (c.moveToNext()) {
                 val id = c.getLong(iId)
                 val video = c.getInt(iType) == FileColumns.MEDIA_TYPE_VIDEO
@@ -82,6 +87,7 @@ object MediaRepo {
                         height = c.getInt(iH),
                         size = c.getLong(iSize),
                         name = c.getString(iName) ?: "",
+                        favorite = iFav >= 0 && c.getInt(iFav) == 1,
                     )
                 )
             }
