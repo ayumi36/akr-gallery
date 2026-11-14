@@ -1,6 +1,7 @@
 package com.akirou.akrgallery
 
 import android.app.Application
+import android.content.Context
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -11,7 +12,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-enum class Tab { PHOTOS, ALBUMS, VIDEOS }
+enum class Tab { PHOTOS, ALBUMS, FAVORITES }
 
 /** Virtual albums on the Albums tab. Real MediaStore bucket ids are small hashes, so these never clash. */
 const val ALBUM_ALL = Long.MIN_VALUE
@@ -27,6 +28,11 @@ private fun matches(m: Media, s: String, days: DayLabeler): Boolean {
 }
 
 class GalleryVm(app: Application) : AndroidViewModel(app) {
+    private val prefs = app.getSharedPreferences("gallery", Context.MODE_PRIVATE)
+    /** Favorite ids. Kept inside this app, not in the system Favorites. */
+    var favs by mutableStateOf(
+        prefs.getStringSet("favs", emptySet()).orEmpty().mapNotNull { it.toLongOrNull() }.toSet()
+    ); private set
     var items by mutableStateOf<List<Media>>(emptyList()); private set
     var loaded by mutableStateOf(false); private set
     var tab by mutableStateOf(Tab.PHOTOS)
@@ -58,7 +64,7 @@ class GalleryVm(app: Application) : AndroidViewModel(app) {
     fun visible(): List<Media> {
         val a = album
         val base = when {
-            tab == Tab.VIDEOS -> items.filter { it.isVideo }
+            tab == Tab.FAVORITES -> items.filter { it.id in favs }
             tab == Tab.ALBUMS && a == ALBUM_ALL -> items
             tab == Tab.ALBUMS && a == ALBUM_VIDEOS -> items.filter { it.isVideo }
             tab == Tab.ALBUMS && a == ALBUM_GIFS -> items.filter { it.mime == "image/gif" }
@@ -70,6 +76,11 @@ class GalleryVm(app: Application) : AndroidViewModel(app) {
         val s = query.trim().lowercase()
         val days = DayLabeler()
         return base.filter { matches(it, s, days) }
+    }
+
+    fun toggleFav(id: Long) {
+        favs = if (id in favs) favs - id else favs + id
+        prefs.edit().putStringSet("favs", favs.mapTo(HashSet()) { it.toString() }).apply()
     }
 
     fun selectedMedia(): List<Media> = items.filter { it.id in selected }
