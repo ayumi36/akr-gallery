@@ -93,7 +93,7 @@ fun Viewer(
     onPage: (Int) -> Unit,
     onShare: (Media) -> Unit,
     onDelete: (Media) -> Unit,
-    favs: Set<Long>,
+    isFav: (Media) -> Boolean,
     albums: List<Album>,
     onFav: (Media) -> Unit,
     onAdd: (Media, Album?, String?) -> Unit,
@@ -170,7 +170,7 @@ fun Viewer(
                 contentAlignment = Alignment.Center,
             ) {
                 ToolPill(
-                    isFav = cur != null && cur.id in favs,
+                    isFav = cur != null && isFav(cur),
                     canSetAs = cur != null && !cur.isVideo,
                     onShare = { cur?.let(onShare) },
                     onFav = { cur?.let(onFav) },
