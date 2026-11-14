@@ -2,6 +2,7 @@ package com.akirou.akrgallery
 
 import android.app.Application
 import android.content.Context
+import android.os.Build
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -64,7 +65,7 @@ class GalleryVm(app: Application) : AndroidViewModel(app) {
     fun visible(): List<Media> {
         val a = album
         val base = when {
-            tab == Tab.FAVORITES -> items.filter { it.id in favs }
+            tab == Tab.FAVORITES -> items.filter { isFav(it) }
             tab == Tab.ALBUMS && a == ALBUM_ALL -> items
             tab == Tab.ALBUMS && a == ALBUM_VIDEOS -> items.filter { it.isVideo }
             tab == Tab.ALBUMS && a == ALBUM_GIFS -> items.filter { it.mime == "image/gif" }
@@ -77,6 +78,9 @@ class GalleryVm(app: Application) : AndroidViewModel(app) {
         val days = DayLabeler()
         return base.filter { matches(it, s, days) }
     }
+
+    /** System Favorites on Android 11+, an in-app list on older versions. */
+    fun isFav(m: Media): Boolean = if (Build.VERSION.SDK_INT >= 30) m.favorite else m.id in favs
 
     fun toggleFav(id: Long) {
         favs = if (id in favs) favs - id else favs + id
