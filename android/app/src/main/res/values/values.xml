@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">AKR Gallery</string>
+    <string name="app_name">APhoto</string>
 
     <color name="bg">#F7F4FA</color>
     <color name="ic_bg">#A48DDB</color>
