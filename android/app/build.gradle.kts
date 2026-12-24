@@ -20,11 +20,13 @@ android {
 
     signingConfigs {
         getByName("debug") {
-            storeFile = file("debug.keystore")
+            // Written by CI from the KEYSTORE_B64 / KEYSTORE_PASSWORD secrets; never committed.
+            val pass = System.getenv("KEYSTORE_PASSWORD") ?: "android"
+            storeFile = file("release.keystore")
             storeType = "pkcs12"
-            storePassword = "android"
+            storePassword = pass
             keyAlias = "androiddebugkey"
-            keyPassword = "android"
+            keyPassword = pass
         }
     }
 
@@ -33,9 +35,13 @@ android {
             // R8 strips the unused part of material-icons-extended and the rest of the libraries.
             isMinifyEnabled = true
             isShrinkResources = true
-            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro", "proguard-clip.pro")
             signingConfig = signingConfigs.getByName("debug")
         }
+    }
+
+    androidResources {
+        noCompress += "onnx"
     }
 
     lint {
@@ -76,5 +82,6 @@ dependencies {
     // Bundled models: run offline on the phone.
     implementation("com.google.mlkit:image-labeling:17.0.9")
     implementation("com.google.mlkit:text-recognition:16.0.1")
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.19.2")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
 }
