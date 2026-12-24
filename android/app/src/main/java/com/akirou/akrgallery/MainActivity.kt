@@ -171,6 +171,8 @@ fun GalleryRoot(vm: GalleryVm = viewModel()) {
 
     val list = remember(
         vm.items, vm.tab, vm.album, vm.query,
+        // New index entries only matter while searching, and not under an open viewer.
+        if (vm.query.isNotBlank() && vm.viewer == null) vm.indexed else 0,
         // Un-favoriting must not pull the photo out from under an open viewer.
         if (vm.tab == Tab.FAVORITES && vm.viewer == null) vm.favs else null,
     ) { vm.visible() }
