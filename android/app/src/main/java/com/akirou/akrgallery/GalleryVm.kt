@@ -12,6 +12,9 @@ import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -55,6 +58,23 @@ class GalleryVm(app: Application) : AndroidViewModel(app) {
     private var indexJob: Job? = null
     private var job: Job? = null
 
+    /** CLIP vector of the current query, tagged with the query it belongs to. */
+    private var queryVec by mutableStateOf<Pair<String, FloatArray>?>(null)
+
+    init {
+        viewModelScope.launch {
+            snapshotFlow { query.trim().lowercase() }.collectLatest { s ->
+                if (s.length < 3) return@collectLatest
+                delay(400)
+                val v = withContext(Dispatchers.Default) {
+                    runCatching { smart.clip.sentence("a photo of $s") }.getOrNull()
+                } ?: return@collectLatest
+                queryVec = s to v
+                indexed++
+            }
+        }
+    }
+
     fun openAlbum(id: Long, fromOthers: Boolean = false) {
         this.fromOthers = fromOthers
         album = id
@@ -83,7 +103,11 @@ class GalleryVm(app: Application) : AndroidViewModel(app) {
         if (query.isBlank()) return base
         val s = query.trim().lowercase()
         val days = DayLabeler()
-        return base.filter { matches(it, s, days, smart.tagsOf(it)) }
+        val q = queryVec?.takeIf { it.first == s }?.second
+        val scores = if (q != null) base.associate { it.id to smart.score(it, q) } else emptyMap()
+        // Keep what is close to the best match; the floor drops unrelated photos.
+        val cut = maxOf(0.23f, (scores.values.maxOrNull() ?: 0f) - 0.04f)
+        return base.filter { matches(it, s, days, smart.tagsOf(it)) || (scores[it.id] ?: 0f) >= cut }
     }
 
     private fun startIndexing(list: List<Media>) {
