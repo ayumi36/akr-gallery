@@ -106,7 +106,13 @@ class GalleryVm(app: Application) : AndroidViewModel(app) {
         val q = queryVec?.takeIf { it.first == s }?.second
         val scores = if (q != null) base.associate { it.id to smart.score(it, q) } else emptyMap()
         // Keep what is close to the best match; the floor drops unrelated photos.
-        val cut = maxOf(0.23f, (scores.values.maxOrNull() ?: 0f) - 0.04f)
+        val best = scores.values.maxOrNull() ?: 0f
+        val mean = if (scores.isEmpty()) 0f else scores.values.sum() / scores.size
+        var spread = 0f
+        for (v in scores.values) spread += (v - mean) * (v - mean)
+        spread = if (scores.isEmpty()) 0f else kotlin.math.sqrt(spread / scores.size)
+        // CLIP scores sit close together: ask for near the best AND clearly above this library's average.
+        val cut = maxOf(0.23f, best - 0.03f, minOf(mean + 1.2f * spread, best))
         return base.filter { matches(it, s, days, smart.tagsOf(it)) || (scores[it.id] ?: 0f) >= cut }
     }
 
