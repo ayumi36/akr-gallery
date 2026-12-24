@@ -4,12 +4,14 @@ import android.app.Application
 import android.content.Context
 import android.os.Build
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -22,10 +24,11 @@ const val ALBUM_OTHERS = Long.MIN_VALUE + 2
 const val ALBUM_GIFS = Long.MIN_VALUE + 3
 private val SPECIAL_ALBUMS = setOf(ALBUM_ALL, ALBUM_VIDEOS, ALBUM_OTHERS, ALBUM_GIFS)
 
-private fun matches(m: Media, s: String, days: DayLabeler): Boolean {
-    if (m.name.contains(s, ignoreCase = true) || m.bucket.contains(s, ignoreCase = true)) return true
-    if ((if (m.isVideo) "video" else "photo").contains(s)) return true
-    return days.label(m.dateMs).contains(s, ignoreCase = true)
+private fun matches(m: Media, s: String, days: DayLabeler, tags: String): Boolean {
+    val kind = if (m.isVideo) "video" else "photo"
+    val all = "${m.name} ${m.bucket} $kind ${days.label(m.dateMs)} $tags".lowercase()
+    // Every word must appear somewhere, in any order: "purple dress".
+    return s.split(' ').all { it.isEmpty() || it in all }
 }
 
 class GalleryVm(app: Application) : AndroidViewModel(app) {
@@ -45,7 +48,11 @@ class GalleryVm(app: Application) : AndroidViewModel(app) {
     var viewer by mutableStateOf<Int?>(null)
     var selected by mutableStateOf<Set<Long>>(emptySet())
     var query by mutableStateOf("")
+    /** Bumped as indexing progresses so search results refresh. */
+    var indexed by mutableIntStateOf(0); private set
 
+    private val smart by lazy { SmartIndex(getApplication<Application>()) }
+    private var indexJob: Job? = null
     private var job: Job? = null
 
     fun openAlbum(id: Long, fromOthers: Boolean = false) {
@@ -76,7 +83,17 @@ class GalleryVm(app: Application) : AndroidViewModel(app) {
         if (query.isBlank()) return base
         val s = query.trim().lowercase()
         val days = DayLabeler()
-        return base.filter { matches(it, s, days) }
+        return base.filter { matches(it, s, days, smart.tagsOf(it)) }
+    }
+
+    private fun startIndexing(list: List<Media>) {
+        val old = indexJob
+        indexJob = viewModelScope.launch {
+            old?.cancelAndJoin()
+            withContext(Dispatchers.Default) {
+                smart.index(list) { viewModelScope.launch { indexed++ } }
+            }
+        }
     }
 
     /** System Favorites on Android 11+, an in-app list on older versions. */
@@ -107,6 +124,7 @@ class GalleryVm(app: Application) : AndroidViewModel(app) {
             // Every resume re-queries; an unchanged library must not rebuild the whole grid.
             if (r == items) return@launch
             items = r
+            startIndexing(r)
             val ids = r.mapTo(HashSet()) { it.id }
             selected = selected.filter { it in ids }.toSet()
             val a = album
