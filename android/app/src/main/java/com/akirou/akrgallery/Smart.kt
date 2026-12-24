@@ -3,6 +3,7 @@ package com.akirou.akrgallery
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.util.Base64
 import android.util.Size
 import com.google.android.gms.tasks.Tasks
 import com.google.mlkit.vision.common.InputImage
@@ -11,21 +12,32 @@ import com.google.mlkit.vision.label.defaults.ImageLabelerOptions
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import java.io.File
+import java.nio.ByteBuffer
 import java.util.concurrent.ConcurrentHashMap
-import kotlinx.coroutines.ensureActive
 import kotlin.coroutines.coroutineContext
+import kotlinx.coroutines.ensureActive
 
-/** On-device photo index: object labels, visible text and main colours. Stays in app storage. */
+/** On-device photo index: labels, visible text, colours and CLIP vectors. Stays in app storage. */
 class SmartIndex(private val ctx: Context) {
-    private val file = File(ctx.filesDir, "smart_index.tsv")
+    private val tagFile = File(ctx.filesDir, "smart_index.tsv")
+    private val vecFile = File(ctx.filesDir, "clip_index.tsv")
     private val tags = ConcurrentHashMap<String, String>()
+    private val vecs = ConcurrentHashMap<String, FloatArray>()
+    val clip = Clip(ctx)
 
     init {
-        runCatching {
-            file.forEachLine { l ->
-                val tab = l.indexOf('\t')
-                if (tab > 0) tags[l.substring(0, tab)] = l.substring(tab + 1)
-            }
+        read(tagFile) { k, v -> tags[k] = v }
+        read(vecFile) { k, v ->
+            val b = ByteBuffer.wrap(Base64.decode(v, Base64.NO_WRAP)).asFloatBuffer()
+            vecs[k] = FloatArray(b.remaining()).also { b.get(it) }
+        }
+    }
+
+    private fun read(f: File, put: (String, String) -> Unit) {
+        if (!f.exists()) return
+        f.forEachLine { l ->
+            val tab = l.indexOf('\t')
+            if (tab > 0) runCatching { put(l.substring(0, tab), l.substring(tab + 1)) }
         }
     }
 
@@ -33,27 +45,45 @@ class SmartIndex(private val ctx: Context) {
 
     fun tagsOf(m: Media): String = tags[key(m)].orEmpty()
 
+    /** How well the photo fits the sentence vector. */
+    fun score(m: Media, q: FloatArray): Float {
+        val v = vecs[key(m)] ?: return 0f
+        var s = 0f
+        for (i in v.indices) s += v[i] * q[i]
+        return s
+    }
+
     /** Indexes whatever is new. Call off the main thread. */
     suspend fun index(items: List<Media>, onProgress: () -> Unit) {
-        val todo = items.filter { key(it) !in tags }
+        val todo = items.filter { !tags.containsKey(key(it)) || !vecs.containsKey(key(it)) }
         if (todo.isEmpty()) return
         val labeler = ImageLabeling.getClient(ImageLabelerOptions.Builder().setConfidenceThreshold(0.6f).build())
         val ocr = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
         try {
             todo.forEachIndexed { i, m ->
                 coroutineContext.ensureActive()
+                val k = key(m)
                 runCatching {
                     val bmp = ctx.contentResolver.loadThumbnail(m.uri, Size(1024, 1024), null)
                         .copy(Bitmap.Config.ARGB_8888, false)
-                    val image = InputImage.fromBitmap(bmp, 0)
-                    val labels = Tasks.await(labeler.process(image)).joinToString(" ") { it.text }
-                    val text = Tasks.await(ocr.process(image)).text
-                    val line = "$labels ${colours(bmp)} $text".lowercase()
-                        .replace(Regex("\\s+"), " ").take(2000)
-                    tags[key(m)] = line
-                    file.appendText("${key(m)}\t$line\n")
+                    if (!tags.containsKey(k)) {
+                        val image = InputImage.fromBitmap(bmp, 0)
+                        val labels = Tasks.await(labeler.process(image)).joinToString(" ") { it.text }
+                        val text = Tasks.await(ocr.process(image)).text
+                        val line = "$labels ${colours(bmp)} $text".lowercase()
+                            .replace(Regex("\\s+"), " ").take(2000)
+                        tags[k] = line
+                        tagFile.appendText("$k\t$line\n")
+                    }
+                    if (!vecs.containsKey(k)) {
+                        val v = clip.image(bmp)
+                        vecs[k] = v
+                        val bytes = ByteBuffer.allocate(v.size * 4)
+                        bytes.asFloatBuffer().put(v)
+                        vecFile.appendText("$k\t${Base64.encodeToString(bytes.array(), Base64.NO_WRAP)}\n")
+                    }
                 }
-                if (i % 20 == 19 || i == todo.lastIndex) onProgress()
+                if (i % 10 == 9 || i == todo.lastIndex) onProgress()
             }
         } finally {
             labeler.close()
